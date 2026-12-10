@@ -1,0 +1,2971 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#03040a" />
+<meta name="color-scheme" content="dark" />
+<title>Stardust â€” an interactive galaxy</title>
+<meta name="description" content="Stardust is an immersive WebGL experience: 150,000 particles forming a galaxy, your name, a planet and a DNA helix. Bend starlight with your cursor, hold to charge a supernova." />
+
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;700&family=Cormorant+Garamond:ital,wght@0,300;0,400;1,300&display=swap" />
+
+<style>
+/* ============================================================
+   BASE / TOKENS
+   ============================================================ */
+:root{
+  --bg:#03040a;
+  --ink:#e9edff;
+  --dim:rgba(233,237,255,.52);
+  --faint:rgba(233,237,255,.3);
+  --line:rgba(150,185,255,.16);
+  --glass:rgba(9,13,26,.44);
+  --cyan:#8bd8ff;
+  --magenta:#ff8cdc;
+  --amber:#ffb37a;
+  --sans:"Space Grotesk","Helvetica Neue",Arial,sans-serif;
+  --serif:"Cormorant Garamond",Georgia,"Times New Roman",serif;
+  --ease:cubic-bezier(.22,.61,.36,1);
+}
+
+*,*::before,*::after{box-sizing:border-box;}
+html,body{height:100%;}
+html{background:#03040a;}
+body{
+  margin:0;
+  background:var(--bg);
+  color:var(--ink);
+  font-family:var(--sans);
+  font-weight:300;
+  overflow:hidden;
+  overscroll-behavior:none;
+  -webkit-font-smoothing:antialiased;
+  -moz-osx-font-smoothing:grayscale;
+  text-rendering:optimizeLegibility;
+  touch-action:none;
+}
+button,input{font:inherit;color:inherit;}
+button{color:inherit;}
+::selection{background:rgba(139,216,255,.25);color:#fff;}
+
+.sr-only{
+  position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;
+  overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0;
+}
+
+/* ============================================================
+   CANVAS
+   ============================================================ */
+#scene{
+  position:fixed;inset:0;
+  width:100%;height:100%;
+  display:block;
+  touch-action:none;
+  cursor:crosshair;
+  z-index:0;
+  opacity:0;
+  transition:opacity 1.6s var(--ease);
+}
+body.is-live #scene{opacity:1;}
+body.is-charging #scene{cursor:none;}
+
+/* ============================================================
+   UI SHELL
+   ============================================================ */
+#ui{
+  position:fixed;inset:0;
+  z-index:10;
+  pointer-events:none;
+  opacity:0;
+  transition:opacity 1.1s var(--ease);
+}
+body.is-live #ui{opacity:1;}
+#ui > *{pointer-events:none;}
+#ui button,#ui input,#ui label{pointer-events:auto;}
+
+/* ---- top bar ---- */
+#topbar{
+  position:absolute;
+  top:0;left:0;right:0;
+  display:flex;align-items:center;justify-content:space-between;
+  padding:clamp(16px,2.4vw,30px) clamp(16px,2.6vw,38px);
+  padding-top:calc(clamp(16px,2.4vw,30px) + env(safe-area-inset-top));
+  gap:16px;
+}
+.brand{display:flex;align-items:center;gap:11px;opacity:.92;}
+.brand-mark{
+  width:9px;height:9px;border-radius:50%;
+  background:radial-gradient(circle at 35% 35%, #fff, var(--cyan) 55%, rgba(139,216,255,0) 100%);
+  box-shadow:0 0 12px rgba(139,216,255,.9),0 0 30px rgba(139,216,255,.35);
+  animation:brandPulse 4.2s ease-in-out infinite;
+}
+@keyframes brandPulse{0%,100%{opacity:.75;transform:scale(1)}50%{opacity:1;transform:scale(1.18)}}
+.brand-name{
+  font-family:var(--serif);
+  font-size:20px;
+  font-weight:400;
+  letter-spacing:.26em;
+  text-transform:uppercase;
+  padding-left:.26em;
+}
+.controls{display:flex;gap:10px;align-items:center;}
+.icon-btn{
+  width:42px;height:42px;border-radius:50%;
+  display:grid;place-items:center;
+  border:1px solid var(--line);
+  background:var(--glass);
+  -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);
+  color:var(--dim);
+  cursor:pointer;
+  transition:color .35s, border-color .35s, background .35s, transform .35s var(--ease);
+}
+.icon-btn:hover{color:#fff;border-color:rgba(180,210,255,.4);background:rgba(26,34,60,.55);}
+.icon-btn:active{transform:scale(.94);}
+.icon-btn svg{width:17px;height:17px;display:block;}
+.icon-btn[aria-pressed="true"]{color:var(--ink);}
+.icon-btn .strike{stroke-dasharray:24;transition:stroke-dashoffset .3s;}
+.icon-btn[aria-pressed="true"] .strike{stroke-dashoffset:0;}
+
+/* ---- formation nav ---- */
+#states{
+  position:absolute;
+  right:clamp(18px,2.8vw,40px);
+  top:50%;
+  transform:translateY(-50%);
+  display:flex;flex-direction:column;gap:6px;
+  align-items:flex-end;
+}
+#states button{
+  position:relative;
+  display:flex;align-items:center;gap:13px;
+  background:none;border:0;padding:9px 4px 9px 14px;
+  color:var(--faint);
+  font-size:11px;font-weight:400;letter-spacing:.26em;text-transform:uppercase;
+  cursor:pointer;
+  transition:color .4s var(--ease);
+}
+#states .idx{
+  font-size:9px;letter-spacing:.14em;opacity:.55;
+  font-variant-numeric:tabular-nums;
+}
+#states .lbl{position:relative;}
+#states .lbl::after{
+  content:"";position:absolute;left:0;bottom:-5px;height:1px;width:0;
+  background:linear-gradient(90deg,var(--cyan),var(--magenta));
+  transition:width .45s var(--ease);
+}
+#states .dot{
+  width:6px;height:6px;border-radius:50%;
+  background:rgba(160,190,255,.22);
+  box-shadow:0 0 0 0 rgba(139,216,255,0);
+  transition:background .4s, box-shadow .5s, transform .4s;
+}
+#states button:hover{color:rgba(233,237,255,.85);}
+#states button:hover .dot{background:rgba(160,190,255,.5);}
+#states button[aria-current="true"]{color:#fff;}
+#states button[aria-current="true"] .lbl::after{width:100%;}
+#states button[aria-current="true"] .dot{
+  background:var(--cyan);
+  box-shadow:0 0 10px rgba(139,216,255,.95),0 0 22px rgba(139,216,255,.5);
+  transform:scale(1.15);
+  animation:dotPulse 3.2s ease-in-out infinite;
+}
+@keyframes dotPulse{0%,100%{box-shadow:0 0 8px rgba(139,216,255,.7),0 0 18px rgba(139,216,255,.3)}50%{box-shadow:0 0 14px rgba(139,216,255,1),0 0 30px rgba(139,216,255,.55)}}
+
+/* ---- name field ---- */
+#namePanel{
+  position:absolute;
+  left:50%;
+  bottom:calc(clamp(18px,3.4vh,40px) + env(safe-area-inset-bottom));
+  transform:translateX(-50%) translateY(10px);
+  width:min(400px,82vw);
+  display:flex;flex-direction:column;gap:9px;
+  opacity:0;
+  transition:opacity .9s var(--ease) .25s, transform .9s var(--ease) .25s;
+}
+body.is-live #namePanel{opacity:1;transform:translateX(-50%) translateY(0);}
+#namePanel label{
+  font-size:9.5px;letter-spacing:.34em;text-transform:uppercase;
+  color:var(--dim);padding-left:3px;
+  transition:color .4s;
+}
+#namePanel:focus-within label{color:var(--cyan);}
+.field{position:relative;}
+#nameInput{
+  width:100%;
+  background:linear-gradient(180deg, rgba(14,19,36,.62), rgba(8,11,22,.5));
+  border:1px solid var(--line);
+  border-radius:13px;
+  padding:14px 18px;
+  font-size:17px;
+  font-weight:400;
+  letter-spacing:.045em;
+  color:var(--ink);
+  -webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);
+  transition:border-color .4s, box-shadow .5s, background .4s;
+  outline:none;
+  touch-action:manipulation;
+  caret-color:var(--cyan);
+}
+#nameInput::placeholder{color:rgba(233,237,255,.26);letter-spacing:.08em;}
+#nameInput:hover{border-color:rgba(170,200,255,.28);}
+#nameInput:focus{
+  border-color:rgba(139,216,255,.55);
+  background:linear-gradient(180deg, rgba(18,25,46,.72), rgba(8,11,22,.55));
+  box-shadow:0 0 0 1px rgba(139,216,255,.12), 0 0 34px -6px rgba(139,216,255,.4);
+}
+.field-glow{
+  position:absolute;left:12%;right:12%;bottom:-1px;height:1px;
+  background:linear-gradient(90deg,transparent,rgba(139,216,255,.85),rgba(255,140,220,.65),transparent);
+  opacity:0;transition:opacity .5s;
+  pointer-events:none;
+}
+#namePanel:focus-within .field-glow{opacity:1;}
+
+/* ---- hint ---- */
+#hint{
+  position:absolute;
+  left:clamp(16px,2.6vw,38px);
+  bottom:calc(clamp(18px,3.4vh,40px) + env(safe-area-inset-bottom));
+  max-width:min(46vw,520px);
+  display:flex;flex-wrap:wrap;align-items:center;gap:8px 11px;
+  padding:11px 17px;
+  border:1px solid rgba(150,185,255,.12);
+  border-radius:999px;
+  background:rgba(8,11,22,.34);
+  -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
+  font-size:11px;letter-spacing:.09em;
+  color:var(--dim);
+  line-height:1.45;
+  opacity:0;transform:translateY(8px);
+  transition:opacity .8s var(--ease), transform .8s var(--ease), border-color .4s;
+}
+#hint.is-visible{opacity:1;transform:translateY(0);}
+#hint b{
+  font-weight:500;color:rgba(233,237,255,.92);letter-spacing:.13em;
+  text-transform:uppercase;font-size:9.5px;margin-right:5px;
+}
+.hint-sep{color:rgba(150,185,255,.22);}
+.hint-item{white-space:nowrap;}
+
+/* ---- micro meta ---- */
+#meta{
+  position:absolute;
+  right:clamp(18px,2.8vw,40px);
+  bottom:calc(clamp(18px,3.4vh,40px) + env(safe-area-inset-bottom));
+  margin:0;
+  font-size:9px;letter-spacing:.24em;text-transform:uppercase;
+  color:rgba(233,237,255,.26);
+  font-variant-numeric:tabular-nums;
+}
+#meta span{color:rgba(139,216,255,.55);}
+
+/* ---- debug readout (?debug) ---- */
+#debug{
+  position:absolute;
+  left:12px;top:50%;
+  transform:translateY(-50%);
+  font:10px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  letter-spacing:.06em;
+  color:rgba(139,216,255,.7);
+  background:rgba(3,5,12,.55);
+  border:1px solid rgba(139,216,255,.15);
+  border-radius:8px;
+  padding:9px 12px;
+  white-space:pre;
+  pointer-events:none;
+}
+
+/* ============================================================
+   INTRO / LOADER
+   ============================================================ */
+#loader{
+  position:fixed;inset:0;z-index:40;
+  display:grid;place-items:center;
+  padding:24px;
+  background:
+    radial-gradient(120% 85% at 50% 38%, rgba(38,26,74,.72), rgba(6,7,16,.96) 60%, #03040a 100%),
+    var(--bg);
+  transition:opacity 1.25s var(--ease), visibility 1.25s;
+  overflow:hidden;
+}
+#loader::before{
+  content:"";
+  position:absolute;width:130vmax;height:130vmax;left:50%;top:50%;
+  transform:translate(-50%,-50%);
+  background:
+    radial-gradient(closest-side, rgba(120,82,255,.22), transparent 62%),
+    radial-gradient(closest-side at 62% 58%, rgba(255,110,190,.11), transparent 55%);
+  filter:blur(30px);
+  animation:driftGlow 22s ease-in-out infinite alternate;
+  pointer-events:none;
+}
+@keyframes driftGlow{
+  0%{transform:translate(-52%,-48%) scale(1);opacity:.85}
+  100%{transform:translate(-47%,-53%) scale(1.12);opacity:1}
+}
+#loader.is-gone{opacity:0;visibility:hidden;pointer-events:none;}
+.loader-inner{
+  position:relative;
+  width:min(620px,100%);
+  text-align:center;
+  display:flex;flex-direction:column;align-items:center;
+}
+.eyebrow{
+  margin:0 0 22px;
+  font-size:9.5px;letter-spacing:.48em;text-transform:uppercase;
+  color:rgba(180,200,255,.45);
+  padding-left:.48em;
+  opacity:0;
+  animation:riseIn 1.4s var(--ease) .15s forwards;
+}
+.wordmark{
+  margin:0;
+  font-family:var(--serif);
+  font-weight:300;
+  font-size:clamp(58px,13vw,124px);
+  line-height:.94;
+  letter-spacing:.16em;
+  padding-left:.16em;
+  color:#f4f6ff;
+  text-shadow:
+    0 0 22px rgba(160,190,255,.32),
+    0 0 70px rgba(120,110,255,.28),
+    0 0 130px rgba(255,110,200,.12);
+  opacity:0;
+  animation:riseIn 1.8s var(--ease) .3s forwards;
+}
+.tagline{
+  margin:26px 0 0;
+  max-width:34ch;
+  font-size:13px;line-height:1.75;letter-spacing:.03em;
+  color:var(--dim);
+  opacity:0;
+  animation:riseIn 1.8s var(--ease) .55s forwards;
+}
+@keyframes riseIn{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.progress{
+  position:relative;
+  width:min(230px,60vw);height:1px;
+  margin:44px 0 0;
+  background:rgba(160,190,255,.14);
+  overflow:hidden;
+  opacity:0;
+  animation:riseIn 1.4s var(--ease) .8s forwards;
+}
+.progress span{
+  position:absolute;inset:0 auto 0 0;
+  width:0%;
+  background:linear-gradient(90deg,var(--cyan),#c39bff 55%,var(--magenta));
+  box-shadow:0 0 12px rgba(139,216,255,.8);
+  transition:width .9s var(--ease);
+}
+.status{
+  margin:14px 0 0;
+  font-size:9.5px;letter-spacing:.26em;text-transform:uppercase;
+  color:rgba(180,200,255,.4);
+  min-height:1.4em;
+  opacity:0;
+  animation:riseIn 1.4s var(--ease) .9s forwards;
+  transition:color .4s;
+}
+.status.is-error{color:#ff9db1;letter-spacing:.12em;text-transform:none;font-size:11.5px;}
+.enter{
+  position:relative;
+  margin-top:34px;
+  padding:15px 40px;
+  border-radius:999px;
+  border:1px solid rgba(160,200,255,.34);
+  background:rgba(14,20,38,.4);
+  color:var(--ink);
+  font-size:10px;letter-spacing:.42em;text-transform:uppercase;
+  padding-left:calc(40px + .42em);
+  cursor:pointer;
+  opacity:0;
+  transform:translateY(10px);
+  pointer-events:none;
+  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
+  transition:opacity .9s var(--ease), transform .9s var(--ease),
+             background .4s, border-color .4s, box-shadow .5s;
+}
+.enter.is-ready{opacity:1;transform:none;pointer-events:auto;}
+.enter:hover{
+  background:rgba(30,42,72,.55);
+  border-color:rgba(180,215,255,.6);
+  box-shadow:0 0 32px -4px rgba(139,216,255,.45), inset 0 0 22px rgba(139,216,255,.08);
+}
+.enter:active{transform:scale(.98);}
+.enter .arrow{
+  display:inline-block;margin-left:12px;opacity:.55;
+  transition:transform .4s var(--ease);
+}
+.enter:hover .arrow{transform:translateX(4px);}
+.loader-note{
+  margin:22px 0 0;
+  font-size:9px;letter-spacing:.24em;text-transform:uppercase;
+  color:rgba(180,200,255,.24);
+  opacity:0;
+  animation:riseIn 1.6s var(--ease) 1.1s forwards;
+}
+
+/* ---- fatal ---- */
+#fatal{
+  position:fixed;inset:0;z-index:60;
+  display:grid;place-items:center;
+  padding:24px;
+  background:rgba(3,4,10,.94);
+  -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
+}
+#fatal[hidden]{display:none;}
+.fatal-card{
+  max-width:440px;text-align:center;
+  border:1px solid var(--line);border-radius:18px;
+  padding:34px 30px;background:rgba(12,16,30,.7);
+}
+.fatal-card h2{
+  font-family:var(--serif);font-weight:300;font-size:30px;letter-spacing:.08em;
+  margin:0 0 12px;
+}
+.fatal-card p{margin:0;font-size:13px;line-height:1.7;color:var(--dim);}
+
+/* ============================================================
+   RESPONSIVE
+   ============================================================ */
+@media (max-width: 900px), (max-height: 620px){
+  #states{
+    top:auto;
+    right:auto;
+    left:50%;
+    bottom:calc(clamp(104px,17vh,132px) + env(safe-area-inset-bottom));
+    transform:translateX(-50%);
+    flex-direction:row;
+    gap:4px;
+    align-items:center;
+    width:min(94vw,430px);
+    justify-content:center;
+    padding:5px;
+    border:1px solid rgba(150,185,255,.1);
+    border-radius:999px;
+    background:rgba(8,11,22,.34);
+    -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
+  }
+  #states button{
+    padding:8px 12px;gap:7px;
+    font-size:9.5px;letter-spacing:.18em;
+  }
+  #states .idx{display:none;}
+  #states .dot{display:none;}
+  #states .lbl::after{display:none;}
+  #states button[aria-current="true"]{
+    background:rgba(139,216,255,.1);
+    border-radius:999px;
+    box-shadow:inset 0 0 0 1px rgba(139,216,255,.22);
+  }
+  #hint{
+    left:50%;
+    right:auto;
+    bottom:auto;
+    top:calc(clamp(66px,10vh,88px) + env(safe-area-inset-top));
+    transform:translate(-50%,8px);
+    width:min(92vw,430px);
+    max-width:none;
+    justify-content:center;
+    border-radius:16px;
+    font-size:10px;
+    padding:10px 14px;
+    text-align:center;
+    gap:5px 9px;
+  }
+  #hint.is-visible{transform:translate(-50%,0);}
+  #meta{display:none;}
+  #namePanel{width:min(430px,88vw);}
+}
+@media (max-width: 560px){
+  .brand-name{font-size:16px;}
+  .icon-btn{width:38px;height:38px;}
+  #hint b{font-size:8.5px;}
+  .hint-item{font-size:9.5px;}
+  .tagline{font-size:12px;margin-top:20px;}
+  .progress{margin-top:34px;}
+  .wordmark{letter-spacing:.1em;padding-left:.1em;}
+}
+@media (max-height: 560px) and (orientation: landscape){
+  #namePanel{bottom:14px;width:min(330px,48vw);}
+  #states{left:auto;right:18px;top:50%;bottom:auto;transform:translateY(-50%);flex-direction:column;width:auto;background:none;border:0;padding:0;}
+  #states .lbl{display:none;}
+  #states .dot{display:block;}
+  #hint{top:auto;bottom:14px;left:16px;transform:none;width:auto;max-width:44vw;}
+  #hint.is-visible{transform:none;}
+}
+
+/* ============================================================
+   REDUCED MOTION
+   ============================================================ */
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{
+    animation-duration:.001ms!important;
+    animation-iteration-count:1!important;
+    transition-duration:.2s!important;
+  }
+  #loader::before{animation:none;}
+  .brand-mark{animation:none;}
+  #states button[aria-current="true"] .dot{animation:none;}
+  .eyebrow,.wordmark,.tagline,.progress,.status,.loader-note{opacity:1;transform:none;}
+  .enter{transform:none;}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <canvas id="scene" aria-hidden="true"></canvas>
+
+  <!-- ===================== ON-SCREEN UI ===================== -->
+  <div id="ui">
+    <header id="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-name">Stardust</span>
+      </div>
+      <div class="controls">
+        <button id="helpBtn" class="icon-btn" type="button" aria-label="Show interaction hints" aria-expanded="false" title="Interaction hints">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+            <circle cx="12" cy="12" r="9.2"/>
+            <path d="M9.4 9.2a2.7 2.7 0 1 1 3.7 2.5c-.7.3-1.1 1-1.1 1.8v.4" stroke-linecap="round"/>
+            <circle cx="12" cy="17.1" r=".9" fill="currentColor" stroke="none"/>
+          </svg>
+        </button>
+        <button id="muteBtn" class="icon-btn" type="button" aria-pressed="false" aria-label="Mute sound" title="Sound on">
+          <svg id="iconSound" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+            <path d="M4 9.5h3.2L12 5.6v12.8L7.2 14.5H4z" stroke-linejoin="round"/>
+            <path d="M15.4 9a4.2 4.2 0 0 1 0 6" stroke-linecap="round"/>
+            <path d="M17.8 6.6a7.6 7.6 0 0 1 0 10.8" stroke-linecap="round" opacity=".55"/>
+          </svg>
+          <svg id="iconMuted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true" hidden>
+            <path d="M4 9.5h3.2L12 5.6v12.8L7.2 14.5H4z" stroke-linejoin="round"/>
+            <path class="strike" d="M16 9.6l4.2 4.8M20.2 9.6L16 14.4" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <nav id="states" aria-label="Particle formations">
+      <button type="button" data-state="0" aria-current="true">
+        <span class="idx">01</span><span class="lbl">Galaxy</span><span class="dot" aria-hidden="true"></span>
+      </button>
+      <button type="button" data-state="1">
+        <span class="idx">02</span><span class="lbl">Name</span><span class="dot" aria-hidden="true"></span>
+      </button>
+      <button type="button" data-state="2">
+        <span class="idx">03</span><span class="lbl">Planet</span><span class="dot" aria-hidden="true"></span>
+      </button>
+      <button type="button" data-state="3">
+        <span class="idx">04</span><span class="lbl">Helix</span><span class="dot" aria-hidden="true"></span>
+      </button>
+    </nav>
+
+    <div id="hint" role="status" aria-live="polite"></div>
+
+    <div id="namePanel">
+      <label for="nameInput">Type your name</label>
+      <div class="field">
+        <input id="nameInput" type="text" maxlength="20" placeholder="Aurora"
+               autocomplete="off" autocapitalize="words" spellcheck="false"
+               enterkeyhint="done" aria-describedby="hint" />
+        <span class="field-glow" aria-hidden="true"></span>
+      </div>
+    </div>
+
+    <p id="meta"><span>150,000</span> particles Â· WebGL</p>
+    <div id="debug" hidden></div>
+  </div>
+
+  <!-- ===================== INTRO / LOADER ===================== -->
+  <section id="loader" aria-label="Loading Stardust">
+    <div class="loader-inner">
+      <p class="eyebrow">An interactive galaxy</p>
+      <h1 class="wordmark">Stardust</h1>
+      <p class="tagline">One hundred and fifty thousand particles, adrift â€” until you reach into them.</p>
+      <div class="progress" id="progressbar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <span id="progressFill"></span>
+      </div>
+      <p class="status" id="loaderStatus">Igniting the coreâ€¦</p>
+      <button id="enterBtn" class="enter" type="button" disabled>
+        Enter<span class="arrow" aria-hidden="true">â†’</span>
+      </button>
+      <p class="loader-note">Sound on Â· headphones recommended</p>
+    </div>
+  </section>
+
+  <div id="fatal" hidden role="alert">
+    <div class="fatal-card">
+      <h2>Lost in space</h2>
+      <p id="fatalMsg">This experience needs WebGL. Try a recent version of Chrome, Edge, Firefox or Safari.</p>
+    </div>
+  </div>
+
+  <h1 class="sr-only">Stardust â€” an interactive galaxy of 150,000 particles</h1>
+  <p class="sr-only">
+    Drag across the scene to bend starlight with a gravity well. Scroll or use the arrow keys
+    to morph the particles between a galaxy, your typed name, a planet and a DNA double helix.
+    Press and hold to charge a supernova, then release it. The mute button in the top right toggles sound.
+  </p>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+    "gsap": "https://cdn.jsdelivr.net/npm/gsap@3.12.5/+esm"
+  }
+}
+</script>
+
+<script>
+/* Non-module watchdog: if the CDN modules never arrive, say so instead of hanging. */
+(function () {
+  window.__STARDUST_READY__ = false;
+  window.__STARDUST_FAIL__ = function (msg) {
+    var s = document.getElementById('loaderStatus');
+    var f = document.getElementById('fatal');
+    var m = document.getElementById('fatalMsg');
+    if (f && m) { m.textContent = msg; }
+    if (s) { s.textContent = msg; s.classList.add('is-error'); }
+    if (f) { f.hidden = false; }
+    var e = document.getElementById('enterBtn');
+    if (e) { e.disabled = true; e.classList.remove('is-ready'); }
+  };
+  window.addEventListener('error', function (ev) {
+    if (ev && ev.target && ev.target.tagName === 'SCRIPT') {
+      window.__STARDUST_FAIL__('Could not load the 3D libraries. Check your connection and reload.');
+    }
+  }, true);
+  window.__STARDUST_WATCHDOG__ = setTimeout(function () {
+    if (!window.__STARDUST_READY__) {
+      window.__STARDUST_FAIL__('Still waking upâ€¦ if this persists, check that cdn.jsdelivr.net is reachable.');
+    }
+  }, 16000);
+})();
+</script>
+
+<script type="module">
+/* ============================================================================
+   STARDUST
+   A single-file WebGL experience: 150,000 GPU particles that form a galaxy,
+   your name, a planet and a DNA helix â€” and react to your touch.
+
+   Sections
+     00  Imports & configuration
+     01  Small utilities & procedural noise
+     02  Scene, renderer, camera
+     03  Procedural nebula sky
+     04  Particle system (geometry + shaders)
+     05  Formation targets: galaxy / text / planet / helix
+     06  Post-processing (bloom + chromatic aberration)
+     07  Sound (procedural, no audio files)
+     08  Camera director
+     09  Morph / state machine
+     10  Interaction (pointer, wheel, touch, keyboard)
+     11  UI wiring & loading sequence
+     12  Animation loop, quality governor, teardown
+   ========================================================================== */
+
+/* ============================================================================
+   00 Â· IMPORTS & CONFIGURATION
+   ========================================================================== */
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { gsap } from 'gsap';
+
+gsap.ticker.lagSmoothing(140, 33);
+
+const TAU = Math.PI * 2;
+
+const CONFIG = {
+  // 150k on desktop; trimmed on phones so a mid-range handset stays fluid.
+  count: (matchMedia('(pointer: coarse)').matches || innerWidth < 760) ? 110000 : 150000,
+  dprCap: 2,
+  fov: 54,
+  // World-space size of each formation (used for camera framing).
+  galaxyRadius: 50,
+  textWidth: 92,
+  planetRadius: 21,
+  helixHeight: 74,
+  galaxySpin: 0.028,
+  pointerRadius: 17,
+  pointerPull: 1.0,
+  morphDuration: 2.35,
+  morphStagger: 0.42,
+  textDebounce: 190
+};
+
+const REDUCED = matchMedia('(prefers-reduced-motion: reduce)');
+const reduced = { on: REDUCED.matches };
+if (REDUCED.addEventListener) REDUCED.addEventListener('change', e => { reduced.on = e.matches; });
+
+const PARAMS = new URLSearchParams(location.search);
+const DEBUG = PARAMS.has('debug');
+const AUTOSTART = PARAMS.has('autostart');
+
+/* ============================================================================
+   01 Â· SMALL UTILITIES & PROCEDURAL NOISE
+   ========================================================================== */
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const rand = (a = 0, b = 1) => a + Math.random() * (b - a);
+const damp = (cur, target, lambda, dt) => lerp(cur, target, 1 - Math.exp(-lambda * dt));
+
+/** Box-Muller-ish normal sample (mean 0, sd 1), clamped to keep outliers sane. */
+function gauss() {
+  let u = 0, v = 0;
+  while (u === 0) u = Math.random();
+  while (v === 0) v = Math.random();
+  return clamp(Math.sqrt(-2 * Math.log(u)) * Math.cos(TAU * v), -2.7, 2.7);
+}
+
+/** Seeded 3D value noise â€” used for the nebula and planet displacement. */
+function createNoise3(seed = 1) {
+  const perm = new Uint8Array(512);
+  const base = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) base[i] = i;
+  let s = seed >>> 0;
+  const next = () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296;
+  for (let i = 255; i > 0; i--) {
+    const j = (next() * (i + 1)) | 0;
+    const t = base[i]; base[i] = base[j]; base[j] = t;
+  }
+  for (let i = 0; i < 512; i++) perm[i] = base[i & 255];
+  const fade = t => t * t * (3 - 2 * t);
+  const lattice = (ix, iy, iz) => perm[(perm[(perm[ix & 255] + iy) & 255] + iz) & 255] * (1 / 255);
+  return function noise3(x, y, z) {
+    const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+    const fx = fade(x - ix), fy = fade(y - iy), fz = fade(z - iz);
+    const x00 = lerp(lattice(ix, iy, iz), lattice(ix + 1, iy, iz), fx);
+    const x10 = lerp(lattice(ix, iy + 1, iz), lattice(ix + 1, iy + 1, iz), fx);
+    const x01 = lerp(lattice(ix, iy, iz + 1), lattice(ix + 1, iy, iz + 1), fx);
+    const x11 = lerp(lattice(ix, iy + 1, iz + 1), lattice(ix + 1, iy + 1, iz + 1), fx);
+    return lerp(lerp(x00, x10, fy), lerp(x01, x11, fy), fz);
+  };
+}
+
+const noise3 = createNoise3(1337);
+function fbm3(x, y, z, octaves = 4, lac = 2.02, gain = 0.5) {
+  let sum = 0, amp = 0.5, norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    sum += amp * noise3(x, y, z);
+    norm += amp;
+    x = x * lac + 11.3; y = y * lac + 7.7; z = z * lac + 3.1;
+    amp *= gain;
+  }
+  return sum / norm;
+}
+
+/** Colour ramp: stops = [[t, [r,g,b]], ...] with channel values 0..1. */
+function ramp(stops, t) {
+  t = clamp(t, 0, 1);
+  for (let i = 0; i < stops.length - 1; i++) {
+    const a = stops[i], b = stops[i + 1];
+    if (t <= b[0]) {
+      const k = (t - a[0]) / Math.max(b[0] - a[0], 1e-6);
+      return [lerp(a[1][0], b[1][0], k), lerp(a[1][1], b[1][1], k), lerp(a[1][2], b[1][2], k)];
+    }
+  }
+  return stops[stops.length - 1][1];
+}
+
+const nextFrame = () => new Promise(r => requestAnimationFrame(() => r()));
+
+/* ============================================================================
+   02 Â· SCENE, RENDERER, CAMERA
+   ========================================================================== */
+const canvas = document.getElementById('scene');
+const appEl = document.getElementById('app');
+
+let renderer, scene, camera, composer;
+let bloomPass, gradePass;
+let background, bgMaterial, bgTexture;
+let particles, particleMaterial, particleGeometry;
+
+/** Quality state â€” the governor may lower `scale` on slower GPUs. */
+const quality = { scale: 1, tier: 0, frames: 0, acc: 0, lastAdjust: 0 };
+
+function initRenderer() {
+  renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: false,          // points don't need MSAA; bloom + DPR cap keep edges clean
+    alpha: false,
+    powerPreference: 'high-performance',
+    stencil: false,
+    depth: true
+  });
+  renderer.setClearColor(0x03040a, 1);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, CONFIG.dprCap));
+  renderer.setSize(window.innerWidth, window.innerHeight, false);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 0.68;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(CONFIG.fov, window.innerWidth / window.innerHeight, 0.5, 3000);
+  camera.position.set(0, 24, 82);
+  camera.lookAt(0, 0, 0);
+}
+
+/* ============================================================================
+   03 Â· PROCEDURAL NEBULA SKY
+   The nebula is baked once into a small texture with JS value-noise (no image
+   files), then animated in a cheap shader: parallax drift, twinkling stars and
+   a soft gravitational lensing wobble near the cursor.
+   ========================================================================== */
+let bgUniforms = null;
+
+function buildNebulaTexture(w = 768, h = 432) {
+  const data = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const u = x / w, v = y / h;
+      // Domain-warped fbm: big soft clouds with curling filaments inside them.
+      const px = u * 3.0, py = v * 1.7;
+      const warpX = fbm3(px * 1.7 + 2.4, py * 1.7 - 1.1, 0.5, 3);
+      const warpY = fbm3(px * 1.7 - 4.2, py * 1.7 + 6.3, 3.5, 3);
+      const n1 = fbm3(px * 2.1 + warpX * 2.2, py * 2.1 + warpY * 2.2, 0.0, 5);
+      const n2 = fbm3(px * 5.4 - warpX * 1.4, py * 5.4 + warpY * 1.2, 7.3, 4);
+
+      // Filaments: sharp ridges, then a large-scale mask so the sky can go dark.
+      const ridge = Math.pow(clamp((n1 - 0.30) * 2.15, 0, 1), 2.1);
+      const fine = Math.pow(clamp((n2 - 0.42) * 2.6, 0, 1), 1.6);
+      const mask = clamp(fbm3(px * 0.85 + 5.1, py * 0.85 - 2.7, 1.9, 3) * 1.9 - 0.42, 0, 1);
+
+      const teal = [22, 74, 104], violet = [70, 40, 132], rose = [132, 44, 96];
+      const base = [4, 5, 13];
+
+      let r = base[0], g = base[1], b = base[2];
+      const a1 = ridge * mask;
+      r += violet[0] * a1 * 0.85; g += violet[1] * a1 * 0.85; b += violet[2] * a1 * 0.95;
+      const a2 = fine * mask * 0.75;
+      r += rose[0] * a2; g += rose[1] * a2; b += rose[2] * a2;
+      const a3 = Math.pow(clamp(n1 - 0.5, 0, 1), 1.4) * mask * 1.6;
+      r += teal[0] * a3; g += teal[1] * a3; b += teal[2] * a3;
+
+      // gentle centre bias so the middle of the sky carries a little more light
+      const centre = 1 - Math.pow(clamp(Math.hypot(u - 0.5, (v - 0.5) * 0.85) * 2.0, 0, 1), 2.0);
+      const dim = (0.55 + 0.65 * centre) * 0.62;
+
+      const i = (y * w + x) * 4;
+      data[i] = clamp(r * dim, 0, 255);
+      data[i + 1] = clamp(g * dim, 0, 255);
+      data[i + 2] = clamp(b * dim, 0, 255);
+      data[i + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createNebulaBackground() {
+  bgTexture = buildNebulaTexture();
+  bgUniforms = {
+    uNebula: { value: bgTexture },
+    uTime: { value: 0 },
+    uRes: { value: new THREE.Vector2(1, 1) },
+    uParallax: { value: new THREE.Vector2(0, 0) },
+    uIntensity: { value: 1.0 }
+  };
+
+  bgMaterial = new THREE.ShaderMaterial({
+    uniforms: bgUniforms,
+    depthTest: false,
+    depthWrite: false,
+    transparent: false,
+    vertexShader: /* glsl */`
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = vec4(position.xy, 1.0, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */`
+      precision highp float;
+      uniform sampler2D uNebula;
+      uniform float uTime;
+      uniform vec2 uRes;
+      uniform vec2 uParallax;
+      uniform float uIntensity;
+      varying vec2 vUv;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      void main() {
+        vec2 uv = vUv;
+        float aspect = uRes.x / max(uRes.y, 1.0);
+
+        // Bounded drift + pointer parallax (kept inside the texture so the
+        // clamped edges never smear).
+        vec2 drift = vec2(sin(uTime * 0.021), cos(uTime * 0.017)) * 0.010;
+        vec2 par = uParallax * (0.004 + 0.012 * length(uv - 0.5));
+        vec2 baseUv = uv * 0.92 + 0.04;
+        vec2 nUv = baseUv + drift + par * 0.45;
+
+        vec3 neb = texture2D(uNebula, nUv).rgb;
+        // faint second, slower layer for depth
+        vec3 neb2 = texture2D(uNebula, baseUv * 0.55 + 0.22 - drift * 2.0 + par * 0.9).rgb;
+        neb = neb * 0.92 + neb2 * 0.34;
+
+        // ---- procedural stars -------------------------------------------
+        vec2 sp = vec2(uv.x * aspect, uv.y) * 240.0;
+        vec2 cell = floor(sp);
+        vec2 f = fract(sp) - 0.5;
+        float rnd = hash21(cell);
+        float stars = 0.0;
+        if (rnd > 0.992) {
+          vec2 off = (vec2(hash21(cell + 3.7), hash21(cell + 9.1)) - 0.5) * 0.7;
+          float d = length(f - off);
+          float tw = 0.6 + 0.4 * sin(uTime * (1.1 + rnd * 2.4) + rnd * 60.0);
+          stars = smoothstep(0.05, 0.0, d) * ((rnd - 0.992) / 0.008) * 0.55 * tw;
+        }
+        vec3 starTint = mix(vec3(0.72, 0.84, 1.0), vec3(1.0, 0.86, 0.72), hash21(cell + 21.3));
+
+        vec3 col = neb * uIntensity + starTint * stars;
+        // gentle corner falloff keeps focus in the middle
+        float vig = smoothstep(1.35, 0.25, length((uv - 0.5) * vec2(aspect, 1.0)));
+        col *= mix(0.72, 1.0, vig);
+
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `
+  });
+
+  background = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), bgMaterial);
+  background.frustumCulled = false;
+  background.renderOrder = -1000;
+  scene.add(background);
+}
+
+/* ============================================================================
+   04 Â· THE PARTICLE SYSTEM
+   A single BufferGeometry + one ShaderMaterial: 150k additive round points.
+   Per particle we keep two shape endpoints (from / to), two colours, a morph
+   delay and a size. The vertex shader does all the interaction, so the CPU
+   only ever writes attributes when the formation changes.
+   ========================================================================== */
+
+/** Galaxy palette: white-blue core â†’ violet â†’ magenta â†’ orange outer arms. */
+const GALAXY_STOPS = [
+  [0.00, [0.85, 0.94, 1.00]],
+  [0.07, [0.70, 0.86, 1.00]],
+  [0.20, [0.46, 0.72, 1.00]],
+  [0.36, [0.62, 0.46, 1.00]],
+  [0.54, [0.96, 0.38, 0.86]],
+  [0.72, [1.00, 0.42, 0.52]],
+  [0.87, [1.00, 0.58, 0.28]],
+  [1.00, [1.00, 0.80, 0.48]]
+];
+
+const particleUniforms = {
+  uTime: { value: 0 },
+  uMorph: { value: 1 },
+  uFromGalaxy: { value: 0 },
+  uToGalaxy: { value: 1 },
+  uSpin: { value: CONFIG.galaxySpin },
+  uMouse3: { value: new THREE.Vector3(9999, 9999, 9999) },
+  uPointerStrength: { value: 0 },
+  uPointerRadius: { value: CONFIG.pointerRadius },
+  uCamForward: { value: new THREE.Vector3(0, 0, -1) },
+  uFocusDist: { value: 80 },
+  uExplodeCenter: { value: new THREE.Vector3() },
+  uExplode: { value: 0 },
+  uExplodeRadius: { value: 0 },
+  uExplodeWidth: { value: 8 },
+  uCharge: { value: 0 },
+  uSize: { value: 1 },
+  uPointScale: { value: 300 },
+  uOpacity: { value: 1 },
+  uIntensity: { value: 0.36 },
+  uFlash: { value: 0 },
+  uMotion: { value: 1 }
+};
+
+const PARTICLE_VERT = /* glsl */`
+  uniform float uTime;
+  uniform float uMorph;
+  uniform float uFromGalaxy;
+  uniform float uToGalaxy;
+  uniform float uSpin;
+  uniform vec3  uMouse3;
+  uniform float uPointerStrength;
+  uniform float uPointerRadius;
+  uniform vec3  uCamForward;
+  uniform float uFocusDist;
+  uniform vec3  uExplodeCenter;
+  uniform float uExplode;
+  uniform float uExplodeRadius;
+  uniform float uExplodeWidth;
+  uniform float uCharge;
+  uniform float uSize;
+  uniform float uPointScale;
+  uniform float uMotion;
+
+  attribute vec3  aFrom;
+  attribute vec3  aTo;
+  attribute vec3  aColorFrom;
+  attribute vec3  aColorTo;
+  attribute float aDelay;
+  attribute float aSeed;
+  attribute float aSize;
+
+  varying vec3  vColor;
+  varying float vAlpha;
+
+  mat2 rot2(float a) { float s = sin(a), c = cos(a); return mat2(c, -s, s, c); }
+
+  /* Differential rotation: the inner disc laps the outer arms. */
+  vec3 galaxyAt(vec3 base, float t) {
+    float r = length(base.xz);
+    float ang = t * uSpin * (1.0 + 9.0 / (r + 7.0));
+    vec2 xz = rot2(ang) * base.xz;
+    float breathe = sin(t * 0.5 + r * 0.045) * 0.05 * (1.0 - smoothstep(0.0, 46.0, r));
+    return vec3(xz.x * (1.0 + breathe), base.y, xz.y * (1.0 + breathe));
+  }
+
+  void main() {
+    // ---- shape interpolation (per-particle delays) ----------------------
+    vec3 g = galaxyAt(position, uTime);
+    vec3 pFrom = mix(aFrom, g, uFromGalaxy);
+    vec3 pTo   = mix(aTo,   g, uToGalaxy);
+
+    float local = clamp((uMorph - aDelay) / max(1.0 - aDelay, 0.06), 0.0, 1.0);
+    float e = local * local * (3.0 - 2.0 * local);
+
+    vec3 p   = mix(pFrom, pTo, e);
+    vec3 col = mix(aColorFrom, aColorTo, e);
+
+    // ---- organic idle drift --------------------------------------------
+    float s = aSeed * 6.2831853;
+    vec3 drift = vec3(
+      sin(uTime * 0.71 + s * 1.7),
+      cos(uTime * 0.53 + s * 2.3),
+      sin(uTime * 0.61 + s * 3.1)
+    ) * (0.12 + 0.55 * aSize) * uMotion;
+    p += drift;
+
+    // ---- cursor gravity well -------------------------------------------
+    vec3 toMouse = uMouse3 - p;
+    float md = length(toMouse);
+    float infl = 1.0 - smoothstep(0.0, uPointerRadius, md);
+    if (infl > 0.001 && uPointerStrength > 0.001) {
+      vec3 dir = toMouse / max(md, 0.001);
+      vec3 tang = normalize(cross(uCamForward, dir) + vec3(1e-4));
+      float pull = infl * infl * uPointerStrength;
+      p += dir * (pull * 7.0 + infl * 1.6);
+      p += tang * pull * 9.0;
+      p += uCamForward * sin(md * 0.55 - uTime * 2.2) * pull * 2.6;
+      col += vec3(0.42, 0.70, 1.0) * pull * 0.75;
+    }
+
+    // ---- supernova shockwave -------------------------------------------
+    if (uExplode > 0.001) {
+      vec3 rv = p - uExplodeCenter;
+      float ed = length(rv);
+      vec3 rd = rv / max(ed, 0.001);
+      float shell = exp(-pow((ed - uExplodeRadius) / max(uExplodeWidth, 0.5), 2.0));
+      float near = exp(-pow(ed / (uExplodeRadius * 1.4 + 0.001), 2.0));
+      p += rd * (shell * uExplode * 30.0 + near * uExplode * 5.0);
+      p += vec3(
+        sin(aSeed * 91.7 + uTime * 3.0),
+        cos(aSeed * 57.3 + uTime * 2.0),
+        sin(aSeed * 31.1 + uTime * 4.0)
+      ) * shell * uExplode * 2.4;
+      col += vec3(1.0, 0.80, 0.94) * shell * uExplode * 1.8;
+    }
+
+    // ---- charge glow ----------------------------------------------------
+    if (uCharge > 0.001) {
+      float cd = length(p - uExplodeCenter);
+      float ring = exp(-pow(cd / 3.5, 2.0));
+      col += vec3(0.75, 0.88, 1.0) * ring * uCharge * 1.6;
+    }
+
+    vec4 mv = modelViewMatrix * vec4(p, 1.0);
+    gl_Position = projectionMatrix * mv;
+
+    float dist = max(-mv.z, 0.001);
+    gl_PointSize = clamp(aSize * uSize * uPointScale / dist, 1.0, 30.0);
+
+    // Depth cue: the far side of a formation is dimmer, so overlapping
+    // geometry (a helix's back strand) reads through its own volume.
+    float farFade = smoothstep(1.0, 24.0, dist - uFocusDist);
+
+    vColor = col;
+    vAlpha = mix(0.25, 1.0, 1.0 - smoothstep(110.0, 340.0, dist)) * mix(1.16, 0.30, farFade);
+  }
+`;
+
+const PARTICLE_FRAG = /* glsl */`
+  precision highp float;
+  uniform float uOpacity;
+  uniform float uFlash;
+  uniform float uIntensity;
+  varying vec3  vColor;
+  varying float vAlpha;
+
+  void main() {
+    vec2 uv = gl_PointCoord * 2.0 - 1.0;
+    float r2 = dot(uv, uv);
+    if (r2 > 1.0) discard;
+
+    // soft gaussian-ish disc with a bright core
+    float soft = smoothstep(1.0, 0.0, r2);
+    float core = pow(max(1.0 - r2, 0.0), 6.0);
+    float a = soft * 0.42 + core * 0.9;
+    a *= vAlpha * uOpacity * uIntensity;
+    a *= 1.0 + uFlash * 1.6;
+
+    vec3 c = vColor + vec3(core * 0.16);
+    gl_FragColor = vec4(c * a, 1.0);
+  }
+`;
+
+/** Spiral galaxy: a compact hot nucleus, two log-spiral arms, faint dust disc. */
+function buildGalaxy(pos, col, N) {
+  const R = CONFIG.galaxyRadius;
+  const ARMS = 2;
+  const TWIST = 4.6;
+  const r0 = R * 0.11;
+
+  for (let i = 0; i < N; i++) {
+    const i3 = i * 3;
+    const roll = Math.random();
+    let x, y, z, r, t;
+
+    if (roll < 0.10) {
+      // --- nucleus: small, dense, very hot -------------------------------
+      r = R * Math.pow(Math.random(), 3.2) * 0.17;
+      const theta = Math.random() * TAU;
+      const phi = Math.acos(rand(-1, 1));
+      x = r * Math.sin(phi) * Math.cos(theta);
+      z = r * Math.sin(phi) * Math.sin(theta);
+      y = r * Math.cos(phi) * 0.75;
+      t = (r / R) * 0.45;
+    } else if (roll < 0.88) {
+      // --- spiral arms ----------------------------------------------------
+      r = r0 + (R - r0) * Math.pow(Math.random(), 0.62);
+      const arm = i % ARMS;
+      const armAngle = (arm / ARMS) * TAU;
+      const scatter = gauss() * (0.10 + 0.20 * (r / R));
+      const theta = -armAngle - (r / R) * TWIST + scatter;
+      // scatter mostly across the arm, a little along it
+      const fuzzy = gauss() * (0.55 + 2.0 * Math.pow(r / R, 1.7));
+      x = Math.cos(theta) * r - Math.sin(theta) * fuzzy;
+      z = Math.sin(theta) * r + Math.cos(theta) * fuzzy;
+      const thick = 0.35 + 2.6 * Math.exp(-r / (R * 0.5));
+      y = gauss() * thick;
+      t = Math.pow(r / R, 0.8);
+    } else {
+      // --- inter-arm dust: a smooth, dim disc ----------------------------
+      r = R * Math.sqrt(Math.random()) * 0.96;
+      const theta = Math.random() * TAU;
+      x = Math.cos(theta) * r;
+      z = Math.sin(theta) * r;
+      y = gauss() * (0.5 + 2.2 * Math.exp(-r / (R * 0.5)));
+      t = Math.pow(r / R, 0.8);
+    }
+
+    pos[i3] = x;
+    pos[i3 + 1] = y;
+    pos[i3 + 2] = z;
+
+    const c = ramp(GALAXY_STOPS, t);
+    // Arms carry the light; the nucleus is hot but small, the dust is dim.
+    const armGain = roll < 0.10 ? 1.25 : roll < 0.88 ? 1.0 : 0.42;
+    const lum = armGain * lerp(0.55, 1.15, t) * rand(0.7, 1.3);
+    const spark = Math.random() < 0.022 ? 1.9 : 1.0;
+    col[i3] = c[0] * lum * spark;
+    col[i3 + 1] = c[1] * lum * spark;
+    col[i3 + 2] = c[2] * lum * spark;
+  }
+}
+
+function createParticles() {
+  const N = CONFIG.count;
+  buildGalaxy(basePositions, baseColors, N);
+
+  const aFrom = new Float32Array(basePositions);
+  const aTo = new Float32Array(basePositions);
+  const cFrom = new Float32Array(baseColors);
+  const cTo = new Float32Array(baseColors);
+  const aDelay = new Float32Array(N);
+  const aSeed = new Float32Array(N);
+  const aSize = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    aSeed[i] = Math.random();
+    // power-law sizes: a dense field of fine stars with a few bright ones
+    aSize[i] = 0.36 + Math.pow(Math.random(), 3.6) * 2.3;
+  }
+
+  particleGeometry = new THREE.BufferGeometry();
+  const mk = (arr, size, name) => {
+    const attr = new THREE.BufferAttribute(arr, size);
+    attr.setUsage(THREE.DynamicDrawUsage);
+    particleGeometry.setAttribute(name, attr);
+    return attr;
+  };
+  mk(basePositions, 3, 'position');
+  mk(aFrom, 3, 'aFrom');
+  mk(aTo, 3, 'aTo');
+  mk(cFrom, 3, 'aColorFrom');
+  mk(cTo, 3, 'aColorTo');
+  mk(aDelay, 1, 'aDelay');
+  mk(aSeed, 1, 'aSeed');
+  mk(aSize, 1, 'aSize');
+
+  particleGeometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 260);
+
+  particleMaterial = new THREE.ShaderMaterial({
+    uniforms: particleUniforms,
+    vertexShader: PARTICLE_VERT,
+    fragmentShader: PARTICLE_FRAG,
+    blending: THREE.AdditiveBlending,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false
+  });
+
+  particles = new THREE.Points(particleGeometry, particleMaterial);
+  particles.frustumCulled = false;
+  particles.renderOrder = 1;
+  scene.add(particles);
+}
+
+/** Point size must follow the drawing-buffer height and field of view. */
+function updatePointScale() {
+  const h = renderer.domElement.height;
+  const f = 1 / Math.tan(THREE.MathUtils.degToRad(camera.fov) * 0.5);
+  particleUniforms.uPointScale.value = 0.105 * h * f;
+}
+
+/* ============================================================================
+   05 Â· FORMATION TARGETS: GALAXY / TEXT / PLANET / HELIX
+   Each builder writes world positions and colours into shared buffers that the
+   morph step then uploads. Nothing here allocates per frame.
+   ========================================================================== */
+const basePositions = new Float32Array(CONFIG.count * 3);   // galaxy rest pose
+const baseColors = new Float32Array(CONFIG.count * 3);      // galaxy colours
+const targetPos = new Float32Array(CONFIG.count * 3);
+const targetCol = new Float32Array(CONFIG.count * 3);
+const snapshotPos = new Float32Array(CONFIG.count * 3);
+const snapshotCol = new Float32Array(CONFIG.count * 3);
+
+/** The same differential rotation as the vertex shader, for CPU snapshots. */
+function galaxyAt(base, bi, t, spin, out, o) {
+  const bx = base[bi], by = base[bi + 1], bz = base[bi + 2];
+  const r = Math.hypot(bx, bz);
+  const ang = t * spin * (1 + 9 / (r + 7));
+  const c = Math.cos(ang), s = Math.sin(ang);
+  const breathe = Math.sin(t * 0.5 + r * 0.045) * 0.05 * (1 - clamp(r / 46, 0, 1));
+  out[o] = (bx * c - bz * s) * (1 + breathe);
+  out[o + 1] = by;
+  out[o + 2] = (bx * s + bz * c) * (1 + breathe);
+}
+
+/* ---------------------------------------------------------------- text ----- */
+const textCanvas = document.createElement('canvas');
+textCanvas.width = 2048;
+textCanvas.height = 1024;
+const textCtx = textCanvas.getContext('2d', { willReadFrequently: true });
+let textMetrics = { width: 0, height: 0, lines: 1 };
+
+/** Split a name into at most two visually balanced lines. */
+function layoutLines(name) {
+  const trimmed = name.trim();
+  if (!trimmed) return [''];
+  const words = trimmed.split(/\s+/);
+  if (words.length > 1 && trimmed.length > 9) {
+    // split as close to the middle as possible, at a word boundary
+    let best = 1, bestDiff = Infinity;
+    for (let i = 1; i < words.length; i++) {
+      const a = words.slice(0, i).join(' ').length;
+      const b = words.slice(i).join(' ').length;
+      const d = Math.abs(a - b);
+      if (d < bestDiff) { bestDiff = d; best = i; }
+    }
+    return [words.slice(0, best).join(' '), words.slice(best).join(' ')];
+  }
+  if (camera && camera.aspect < 1.05 && trimmed.length > 6) {
+    const mid = Math.ceil(trimmed.length / 2);
+    return [trimmed.slice(0, mid), trimmed.slice(mid)];
+  }
+  return [trimmed];
+}
+
+/** Palette for the name formation: cool cyan â†’ violet â†’ magenta â†’ warm gold. */
+const TEXT_STOPS = [
+  [0.00, [0.45, 0.86, 1.00]],
+  [0.32, [0.66, 0.62, 1.00]],
+  [0.62, [1.00, 0.47, 0.86]],
+  [0.86, [1.00, 0.57, 0.42]],
+  [1.00, [1.00, 0.85, 0.60]]
+];
+
+function textWorldWidth() {
+  const a = camera ? camera.aspect : 1.6;
+  return a < 1.1 ? 40 : a < 1.5 ? 78 : CONFIG.textWidth;
+}
+
+/**
+ * Rasterise the name on an offscreen canvas, read the ink pixels and distribute
+ * N particles across them. Returns the ink pixel list via the shared buffers.
+ */
+function buildTextTargets(name, pos, col, N) {
+  const W = textCanvas.width, H = textCanvas.height;
+  textCtx.setTransform(1, 0, 0, 1, 0, 0);
+  textCtx.clearRect(0, 0, W, H);
+
+  const lines = layoutLines(name || 'Stardust');
+  const display = lines.filter(Boolean).length ? lines : ['Stardust'];
+  const fontFamily = '"Space Grotesk", "Helvetica Neue", Arial, sans-serif';
+
+  // Fit the longest line to ~88% of the canvas, then the block vertically.
+  let size = 300;
+  textCtx.font = `700 ${size}px ${fontFamily}`;
+  let widest = 1;
+  for (const l of display) widest = Math.max(widest, textCtx.measureText(l).width);
+  size *= (W * 0.88) / widest;
+  const lineHeight = size * 1.1;
+  const blockH = lineHeight * display.length;
+  if (blockH > H * 0.82) size *= (H * 0.82) / blockH;
+  size = clamp(size, 44, 300);
+
+  textCtx.font = `700 ${size}px ${fontFamily}`;
+  textCtx.textAlign = 'center';
+  textCtx.textBaseline = 'middle';
+  textCtx.fillStyle = '#fff';
+  const lh = size * 1.1;
+  const top = H / 2 - ((display.length - 1) * lh) / 2;
+  for (let i = 0; i < display.length; i++) textCtx.fillText(display[i], W / 2, top + i * lh);
+
+  // Bounding box of the rendered block.
+  let maxW = 0;
+  for (const l of display) maxW = Math.max(maxW, textCtx.measureText(l).width);
+  const pad = 8;
+  const bx = clamp(Math.floor(W / 2 - maxW / 2 - pad), 0, W - 1);
+  const by = clamp(Math.floor(top - size * 0.62), 0, H - 1);
+  const bw = clamp(Math.ceil(maxW + pad * 2), 1, W - bx);
+  const bh = clamp(Math.ceil((display.length - 1) * lh + size * 1.24), 1, H - by);
+
+  const img = textCtx.getImageData(bx, by, bw, bh).data;
+  const ink = [];
+  for (let y = 0; y < bh; y += 2) {
+    const row = y * bw;
+    for (let x = 0; x < bw; x++) {
+      if (img[(row + x) * 4 + 3] > 96) ink.push(x + bx, y + by);
+    }
+  }
+  const inkCount = ink.length / 2;
+
+  if (inkCount < 24) {
+    // Nothing drawable (e.g. an unsupported glyph) â€” keep the previous shape.
+    return false;
+  }
+
+  const worldW = textWorldWidth();
+  const scale = worldW / Math.max(maxW, 1);
+  const worldH = bh * scale;
+  textMetrics = { width: worldW, height: worldH, lines: display.length };
+
+  const cx = bx + bw / 2, cy = by + bh / 2;
+  const step = inkCount / N;
+
+  for (let i = 0; i < N; i++) {
+    const k = Math.min(inkCount - 1, ((i * step + Math.random() * 0.85) | 0));
+    const px = ink[k * 2] + rand(-0.7, 0.7);
+    const py = ink[k * 2 + 1] + rand(-0.7, 0.7);
+    const wx = (px - cx) * scale;
+    const wy = -(py - cy) * scale;
+    const wz = gauss() * 1.05;
+    const i3 = i * 3;
+    pos[i3] = wx;
+    pos[i3 + 1] = wy;
+    pos[i3 + 2] = wz;
+
+    // horizontal gradient + a touch of vertical heat, with per-star variance
+    const gx = clamp((px - bx) / bw, 0, 1);
+    const gy = clamp((py - by) / bh, 0, 1);
+    const c = ramp(TEXT_STOPS, gx * 0.82 + (1 - gy) * 0.18);
+    const edgeGlow = 0.62 + 0.42 * Math.pow(1 - Math.abs(gx - 0.5) * 2, 2);
+    const lum = rand(0.52, 1.02) * edgeGlow;
+    const spark = Math.random() < 0.018 ? 1.8 : 1.0;
+    col[i3] = c[0] * lum * spark;
+    col[i3 + 1] = c[1] * lum * spark;
+    col[i3 + 2] = c[2] * lum * spark;
+  }
+  return true;
+}
+
+/* -------------------------------------------------------------- planet ----- */
+/* -------------------------------------------------------------- planet ----- */
+function buildPlanetTargets(pos, col, N) {
+  const R = CONFIG.planetRadius;
+  const L = new THREE.Vector3(-0.68, 0.46, 0.57).normalize();   // sun direction
+  const Lz = new THREE.Vector3(0.72, 0.1, -0.68).normalize();   // thin dust lane
+  const ringShare = 0.26;
+  const atmoShare = 0.045;
+  const ringIn = R * 1.32, ringOut = R * 1.98;
+
+  for (let i = 0; i < N; i++) {
+    const i3 = i * 3;
+    const roll = Math.random();
+    let x, y, z, r, g, b;
+
+    if (roll < ringShare) {
+      // --- icy ring system with a Cassini-style gap ---------------------
+      let rr = Math.sqrt(rand(ringIn * ringIn, ringOut * ringOut));
+      if (Math.abs(rr - R * 2.05) < R * 0.075) rr += R * 0.16;
+      const a = Math.random() * TAU;
+      x = Math.cos(a) * rr;
+      z = Math.sin(a) * rr;
+      y = gauss() * 0.34;
+      const t = clamp((rr - ringIn) / (ringOut - ringIn), 0, 1);
+      const hue = ramp([[0, [1.0, 0.88, 0.70]], [0.5, [0.98, 0.74, 0.50]], [1, [0.88, 0.64, 0.82]]], t);
+      const band = 0.5 + 0.5 * Math.sin(t * 22.0) * Math.sin(t * 4.0);
+      const lum = (0.50 + 0.95 * band) * rand(0.9, 1.2);
+      r = hue[0] * lum; g = hue[1] * lum; b = hue[2] * lum;
+      // tilt the ring plane
+      const tilt = 0.40, ct = Math.cos(tilt), st = Math.sin(tilt);
+      const yy = y * ct - z * st;
+      const zz = y * st + z * ct;
+      y = yy; z = zz;
+    } else {
+      // --- surface: oceans, continents, polar ice, a wisp of atmosphere --
+      const theta = Math.random() * TAU;
+      const cosPhi = rand(-1, 1);
+      const sinPhi = Math.sqrt(1 - cosPhi * cosPhi);
+      const nx = Math.cos(theta) * sinPhi;
+      const ny = cosPhi;
+      const nz = Math.sin(theta) * sinPhi;
+
+      const continents = fbm3(nx * 2.1 + 1.7, ny * 2.1 + 4.3, nz * 2.1 + 9.1, 5);
+      const detail = fbm3(nx * 7.4 - 3.1, ny * 7.4 + 1.2, nz * 7.4 + 5.5, 3);
+      const land = clamp((continents - 0.48) * 5.2, 0, 1);
+      const ice = clamp((Math.abs(ny) - 0.72) * 5.0, 0, 1);
+
+      const isAtmo = roll > 1 - atmoShare;
+      const bump = isAtmo
+        ? 1 + rand(0.035, 0.12)
+        : 1 + (continents - 0.5) * 0.05 + detail * 0.01;
+      const rad = R * bump;
+
+      x = nx * rad; y = ny * rad; z = nz * rad;
+
+      // ocean -> coast -> land
+      let c;
+      if (land < 0.5) {
+        c = ramp([[0, [0.05, 0.14, 0.46]], [1, [0.14, 0.52, 0.90]]], land * 2);
+      } else {
+        c = ramp([[0, [0.22, 0.56, 0.44]], [0.5, [0.72, 0.64, 0.34]], [1, [0.94, 0.88, 0.74]]], (land - 0.5) * 2);
+      }
+      if (ice > 0.01) {
+        const w = [0.82, 0.93, 1.0];
+        c = [lerp(c[0], w[0], ice), lerp(c[1], w[1], ice), lerp(c[2], w[2], ice)];
+      }
+      if (isAtmo) c = [0.35, 0.68, 1.0];
+
+      // hard day/night terminator + a faint dust lane -> reads as a solid sphere
+      const ndl = nx * L.x + ny * L.y + nz * L.z;
+      const light = 0.18 + 2.35 * Math.pow(clamp(ndl, 0, 1), 0.65);
+      const lane = clamp(1 - Math.abs(nx * Lz.x + ny * Lz.y + nz * Lz.z) * 7.0, 0, 1);
+      const dust = 1 - lane * 0.45;
+      const lum = light * dust * rand(0.85, 1.12) * (isAtmo ? 0.6 : 1);
+      r = c[0] * lum; g = c[1] * lum; b = c[2] * lum;
+    }
+
+    pos[i3] = x; pos[i3 + 1] = y; pos[i3 + 2] = z;
+    col[i3] = r; col[i3 + 1] = g; col[i3 + 2] = b;
+  }
+}
+
+/* --------------------------------------------------------------- helix ----- */
+function buildHelixTargets(pos, col, N) {
+  const H = CONFIG.helixHeight;      // vertical span
+  const turns = 3.1;                 // full rotations over H
+  const R = 11.2;                    // backbone radius
+  const RU = 13;                     // number of base-pair rungs
+  const strandShare = 0.48;
+  const rungShare = 0.19;
+
+  for (let i = 0; i < N; i++) {
+    const i3 = i * 3;
+    const roll = Math.random();
+    let x, y, z, c;
+
+    if (roll < strandShare) {
+      // --- the two sugar-phosphate backbones -----------------------------
+      const t = Math.random();
+      const strand = Math.random() < 0.5 ? 0 : 1;
+      const a = t * turns * TAU + strand * Math.PI;
+      const wob = 1 + gauss() * 0.008;
+      x = Math.cos(a) * R * wob + gauss() * 0.5;
+      z = Math.sin(a) * R * wob + gauss() * 0.5;
+      y = (t - 0.5) * H + gauss() * 0.42;
+      c = strand === 0
+        ? ramp([[0, [0.40, 0.95, 1.0]], [1, [0.28, 0.55, 1.0]]], t)
+        : ramp([[0, [1.0, 0.46, 0.88]], [1, [0.80, 0.30, 1.0]]], t);
+      // brighter towards the middle so the vertical read is strong
+      const mid = 0.55 + 0.45 * Math.sin(t * Math.PI);
+      const hot = Math.random() < 0.045 ? 1.9 : 1.0;
+      const lum = mid * hot * 1.25;
+      c = [c[0] * lum, c[1] * lum, c[2] * lum];
+    } else if (roll < strandShare + rungShare) {
+      // --- base pairs bridging the strands -------------------------------
+      const ri = Math.floor(Math.random() * RU);
+      const rt = (ri + 0.5) / RU;
+      const ra = rt * turns * TAU;
+      const ay = (rt - 0.5) * H;
+      const axp = Math.cos(ra) * R, azp = Math.sin(ra) * R;
+      const bxp = Math.cos(ra + Math.PI) * R, bzp = Math.sin(ra + Math.PI) * R;
+      const s = Math.random();
+      x = lerp(axp, bxp, s) + gauss() * 0.26;
+      y = ay + gauss() * 0.30;
+      z = lerp(azp, bzp, s) + gauss() * 0.26;
+      const mid = 1 - Math.abs(s - 0.5) * 1.5;
+      // two colours per base pair, like a real ladder
+      const pair = ri % 2;
+      c = pair === 0
+        ? ramp([[0, [1.0, 0.92, 0.74]], [0.5, [1.0, 0.70, 0.42]], [1, [1.0, 0.55, 0.72]]], mid)
+        : ramp([[0, [0.86, 1.0, 0.80]], [0.5, [0.55, 0.92, 0.62]], [1, [0.40, 0.86, 0.78]]], mid);
+      const lum = (0.30 + 0.85 * mid) * 1.15;
+      c = [c[0] * lum, c[1] * lum, c[2] * lum];
+    } else {
+      // --- ambient dust cloud around the molecule ------------------------
+      const t = Math.random();
+      const rr = R * rand(0.75, 1.75);
+      const a = Math.random() * TAU;
+      x = Math.cos(a) * rr;
+      z = Math.sin(a) * rr;
+      y = (t - 0.5) * (H + 14) + gauss() * 2;
+      const d = clamp((rr - R * 0.7) / (R * 1.1), 0, 1);
+      const cool = 1 - d;
+      c = [0.10 + 0.16 * cool, 0.12 + 0.22 * cool, 0.26 + 0.44 * cool];
+      const lum = rand(0.5, 1.1) * 0.75;
+      c = [c[0] * lum, c[1] * lum, c[2] * lum];
+    }
+
+    pos[i3] = x; pos[i3 + 1] = y; pos[i3 + 2] = z;
+    col[i3] = c[0]; col[i3 + 1] = c[1]; col[i3 + 2] = c[2];
+  }
+}
+
+/* ------------------------------------------------------------- morphing ---- */
+const morphState = {
+  index: 0,
+  name: 'galaxy',
+  name2: '',          // last user text
+  busy: false,
+  duration: CONFIG.morphDuration
+};
+
+const textAvailable = { ok: true };
+
+/** Evaluate what is on screen right now (morph blend + galaxy spin) â€” CPU side. */
+function snapshotCurrent(time) {
+  const m = particleUniforms.uMorph.value;
+  const fromG = particleUniforms.uFromGalaxy.value > 0.5;
+  const toG = particleUniforms.uToGalaxy.value > 0.5;
+  const spin = particleUniforms.uSpin.value;
+  const F = particleGeometry.attributes.aFrom.array;
+  const T = particleGeometry.attributes.aTo.array;
+  const D = particleGeometry.attributes.aDelay.array;
+  const CF = particleGeometry.attributes.aColorFrom.array;
+  const CT = particleGeometry.attributes.aColorTo.array;
+  const gtmp = [0, 0, 0];
+
+  for (let i = 0; i < CONFIG.count; i++) {
+    const i3 = i * 3;
+    const local = clamp((m - D[i]) / Math.max(1 - D[i], 0.06), 0, 1);
+    const e = local * local * (3 - 2 * local);
+    if (fromG || toG) galaxyAt(basePositions, i3, time, spin, gtmp, 0);
+
+    const fx = fromG ? gtmp[0] : F[i3], fy = fromG ? gtmp[1] : F[i3 + 1], fz = fromG ? gtmp[2] : F[i3 + 2];
+    const tx = toG ? gtmp[0] : T[i3], ty = toG ? gtmp[1] : T[i3 + 1], tz = toG ? gtmp[2] : T[i3 + 2];
+
+    snapshotPos[i3] = fx + (tx - fx) * e;
+    snapshotPos[i3 + 1] = fy + (ty - fy) * e;
+    snapshotPos[i3 + 2] = fz + (tz - fz) * e;
+
+    snapshotCol[i3] = CF[i3] + (CT[i3] - CF[i3]) * e;
+    snapshotCol[i3 + 1] = CF[i3 + 1] + (CT[i3 + 1] - CF[i3 + 1]) * e;
+    snapshotCol[i3 + 2] = CF[i3 + 2] + (CT[i3 + 2] - CF[i3 + 2]) * e;
+  }
+}
+
+/**
+ * Morph every particle to a new formation.
+ * The "from" pose is a snapshot of the current frame, so interrupting a morph
+ * mid-flight never pops.
+ */
+function morphTo(name, opts = {}) {
+  const time = clock.elapsed;
+  snapshotCurrent(time);
+
+  let galaxy = false;
+  let ok = true;
+
+  if (name === 'galaxy') {
+    galaxy = true;
+  } else if (name === 'text') {
+    const label = (opts.text ?? morphState.name2 ?? 'Stardust').trim() || 'Stardust';
+    ok = buildTextTargets(label, targetPos, targetCol, CONFIG.count);
+    if (!ok) return false;
+  } else if (name === 'planet') {
+    buildPlanetTargets(targetPos, targetCol, CONFIG.count);
+  } else if (name === 'helix') {
+    buildHelixTargets(targetPos, targetCol, CONFIG.count);
+  }
+
+  const geo = particleGeometry;
+  const from = geo.attributes.aFrom.array;
+  const to = geo.attributes.aTo.array;
+  const cf = geo.attributes.aColorFrom.array;
+  const ct = geo.attributes.aColorTo.array;
+  const delay = geo.attributes.aDelay.array;
+
+  from.set(snapshotPos);
+  cf.set(snapshotCol);
+  if (galaxy) {
+    to.set(basePositions);
+    ct.set(baseColors);
+  } else {
+    to.set(targetPos);
+    ct.set(targetCol);
+  }
+
+  // per-particle delays: mostly early with a long organic tail
+  const spread = opts.spread ?? CONFIG.morphStagger;
+  for (let i = 0; i < CONFIG.count; i++) {
+    delay[i] = Math.pow(Math.random(), 1.6) * spread;
+  }
+
+  particleUniforms.uFromGalaxy.value = 0;
+  particleUniforms.uToGalaxy.value = galaxy ? 1 : 0;
+  particleUniforms.uMorph.value = 0;
+
+  for (const attr of ['position', 'aFrom', 'aTo', 'aColorFrom', 'aColorTo', 'aDelay']) {
+    geo.attributes[attr].needsUpdate = true;
+  }
+
+  const dur = opts.duration ?? (reduced.on ? 1.1 : CONFIG.morphDuration);
+  // The morph is advanced by the animation loop (not a tween library), so the
+  // particles, the camera and the audio all share exactly the same clock.
+  morphState.duration = Math.max(dur, 0.2);
+  morphState.elapsed = 0;
+  morphState.busy = true;
+  morphState.onComplete = opts.onComplete || null;
+
+  morphState.name = name;
+  return ok;
+}
+
+/** Advance any in-flight morph — called once per frame from the loop. */
+function updateMorph(dt) {
+  if (!morphState.busy) return;
+  morphState.elapsed += dt;
+  const p = clamp(morphState.elapsed / morphState.duration, 0, 1);
+  particleUniforms.uMorph.value = p;
+  if (p >= 1) {
+    morphState.busy = false;
+    const cb = morphState.onComplete;
+    morphState.onComplete = null;
+    if (cb) cb();
+  }
+}
+
+/** Draw a formation and report basic statistics (character-space extents). */
+function statsOf(px, py, pz) {
+  let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, minZ = 1e9, maxZ = -1e9;
+  for (let i = 0; i < px.length; i++) {
+    if (px[i] < minX) minX = px[i]; if (px[i] > maxX) maxX = px[i];
+    if (py[i] < minY) minY = py[i]; if (py[i] > maxY) maxY = py[i];
+    if (pz[i] < minZ) minZ = pz[i]; if (pz[i] > maxZ) maxZ = pz[i];
+  }
+  return { minX, maxX, minY, maxY, minZ, maxZ };
+}
+
+/* ============================================================================
+   06 Â· POST-PROCESSING â€” bloom, then a hand-written grade pass
+   RenderPass â†’ UnrealBloomPass â†’ OutputPass (tone map + sRGB) â†’ grade
+   The grade pass adds edge-only chromatic aberration, a vignette, light grain
+   and the supernova flash.
+   ========================================================================== */
+const clock = { elapsed: 0, delta: 0 };
+
+const GradeShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uResolution: { value: new THREE.Vector2(1, 1) },
+    uAberration: { value: 0.0016 },
+    uVignette: { value: 1.0 },
+    uGrain: { value: 0.035 },
+    uTime: { value: 0 },
+    uFlash: { value: 0 }
+  },
+  vertexShader: /* glsl */`
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */`
+    precision highp float;
+    uniform sampler2D tDiffuse;
+    uniform vec2  uResolution;
+    uniform float uAberration;
+    uniform float uVignette;
+    uniform float uGrain;
+    uniform float uTime;
+    uniform float uFlash;
+    varying vec2 vUv;
+
+    float hash12(vec2 p) {
+      vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+      p3 += dot(p3, p3.yzx + 33.33);
+      return fract((p3.x + p3.y) * p3.z);
+    }
+
+    void main() {
+      vec2 uv = vUv;
+      vec2 c = uv - 0.5;
+
+      // barely-there barrel distortion, then radial chromatic split
+      float r2 = dot(c, c);
+      vec2 warped = uv + c * r2 * 0.012;
+      float k = uAberration * (0.25 + r2 * 2.6);
+      vec2 dir = normalize(c + 1e-6);
+
+      float rr = texture2D(tDiffuse, warped + dir * k).r;
+      float gg = texture2D(tDiffuse, warped).g;
+      float bb = texture2D(tDiffuse, warped - dir * k).b;
+      vec3 col = vec3(rr, gg, bb);
+
+      // vignette
+      float vig = smoothstep(1.15, 0.18, length(c * vec2(1.0, 0.92)) * 1.18);
+      col *= mix(1.0, vig, uVignette * 0.55);
+
+      // supernova flash
+      col += vec3(0.72, 0.82, 1.0) * uFlash * (0.85 - r2 * 0.6);
+
+      // fine grain, animated
+      float g = hash12(gl_FragCoord.xy + fract(uTime) * 91.7) - 0.5;
+      col += g * uGrain * (0.35 + r2);
+
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `
+};
+
+function initComposer() {
+  const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+  const rt = new THREE.WebGLRenderTarget(size.x, size.y, {
+    type: THREE.HalfFloatType,
+    samples: 0
+  });
+  composer = new EffectComposer(renderer, rt);
+  composer.setPixelRatio(renderer.getPixelRatio());
+  composer.setSize(window.innerWidth, window.innerHeight);
+
+  composer.addPass(new RenderPass(scene, camera));
+
+  bloomPass = new UnrealBloomPass(
+    new THREE.Vector2(window.innerWidth, window.innerHeight),
+    0.62,   // strength
+    0.38,   // radius
+    0.46    // threshold
+  );
+  composer.addPass(bloomPass);
+
+  composer.addPass(new OutputPass());
+
+  gradePass = new ShaderPass(GradeShader);
+  gradePass.renderToScreen = true;
+  composer.addPass(gradePass);
+}
+
+function resizePost() {
+  const w = window.innerWidth, h = window.innerHeight;
+  composer.setPixelRatio(renderer.getPixelRatio());
+  composer.setSize(w, h);
+  bloomPass.setSize(w, h);
+  const db = renderer.getDrawingBufferSize(new THREE.Vector2());
+  gradePass.uniforms.uResolution.value.set(db.x, db.y);
+  bgUniforms.uRes.value.set(db.x, db.y);
+}
+
+/* ============================================================================
+   07 Â· SOUND â€” synthesised pad + cues, no audio files
+   ========================================================================== */
+const Sound = (() => {
+  let ctx = null;
+  let master = null, padGain = null, wet = null;
+  let chargeOsc = null, chargeGain = null, chargeFilter = null;
+  let muted = false, ready = false, lastChargeLevel = -1;
+  const voices = [];
+
+  function impulse(seconds = 3.4, decay = 2.6) {
+    const rate = ctx.sampleRate;
+    const len = rate * seconds;
+    const buf = ctx.createBuffer(2, len, rate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = buf.getChannelData(ch);
+      for (let i = 0; i < len; i++) {
+        d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
+      }
+    }
+    return buf;
+  }
+
+  function init() {
+    if (ready) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    try { ctx = new AC(); } catch (e) { return; }
+
+    master = ctx.createGain();
+    master.gain.value = 0;
+    master.connect(ctx.destination);
+
+    const conv = ctx.createConvolver();
+    conv.buffer = impulse();
+    wet = ctx.createGain();
+    wet.gain.value = 0.55;
+    wet.connect(conv);
+    conv.connect(master);
+
+    padGain = ctx.createGain();
+    padGain.gain.value = 0.085;
+    padGain.connect(master);
+    padGain.connect(wet);
+
+    // ---- deep pad: a slow, detuned minor-ish chord -----------------------
+    const freqs = [55, 82.41, 110, 164.81, 233.08];
+    freqs.forEach((f, i) => {
+      const o = ctx.createOscillator();
+      o.type = i < 2 ? 'sine' : 'triangle';
+      o.frequency.value = f;
+      o.detune.value = (i % 2 ? 1 : -1) * (4 + i * 2.2);
+      const g = ctx.createGain();
+      g.gain.value = i < 2 ? 0.5 : 0.16 / (i * 0.55);
+      const lfo = ctx.createOscillator();
+      lfo.frequency.value = 0.045 + i * 0.023;
+      const lfoGain = ctx.createGain();
+      lfoGain.gain.value = i < 2 ? 0.25 : 0.06;
+      lfo.connect(lfoGain);
+      lfoGain.connect(g.gain);
+      lfo.start();
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 420 + i * 120;
+      lp.Q.value = 0.6;
+      o.connect(g);
+      g.connect(lp);
+      lp.connect(padGain);
+      o.start();
+      voices.push(o, lfo);
+    });
+
+    // ---- charging riser ---------------------------------------------------
+    chargeOsc = ctx.createOscillator();
+    chargeOsc.type = 'sawtooth';
+    chargeOsc.frequency.value = 55;
+    chargeFilter = ctx.createBiquadFilter();
+    chargeFilter.type = 'lowpass';
+    chargeFilter.frequency.value = 240;
+    chargeFilter.Q.value = 6;
+    chargeGain = ctx.createGain();
+    chargeGain.gain.value = 0;
+    chargeOsc.connect(chargeFilter);
+    chargeFilter.connect(chargeGain);
+    chargeGain.connect(master);
+    chargeGain.connect(wet);
+    chargeOsc.start();
+
+    ready = true;
+  }
+
+  function resume() {
+    init();
+    if (ctx && ctx.state === 'suspended') ctx.resume();
+    if (ready && master) {
+      master.gain.cancelScheduledValues(ctx.currentTime);
+      master.gain.setTargetAtTime(muted ? 0 : 0.42, ctx.currentTime, 0.8);
+    }
+  }
+
+  function setMuted(m) {
+    muted = m;
+    if (!ctx || !master) return;
+    master.gain.setTargetAtTime(muted ? 0 : 0.42, ctx.currentTime, 0.25);
+  }
+
+  function charge(level) {
+    if (!ready || muted) return;
+    // only touch the audio graph when the level really moves
+    if (Math.abs(level - lastChargeLevel) < 0.02 && level !== 0 && level !== 1) return;
+    lastChargeLevel = level;
+    const t = ctx.currentTime;
+    chargeGain.gain.setTargetAtTime(level * 0.12, t, 0.08);
+    chargeFilter.frequency.setTargetAtTime(240 + level * 1700, t, 0.1);
+    chargeOsc.frequency.setTargetAtTime(55 + level * 110, t, 0.12);
+  }
+
+  function stopCharge() {
+    if (!ready) return;
+    lastChargeLevel = 0;
+    const t = ctx.currentTime;
+    chargeGain.gain.setTargetAtTime(0, t, 0.05);
+    chargeOsc.frequency.setTargetAtTime(45, t, 0.2);
+  }
+
+  function boom(power = 1) {
+    if (!ready || muted) return;
+    const t = ctx.currentTime;
+
+    // noise blast
+    const len = Math.floor(ctx.sampleRate * 1.6);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.2);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(900, t);
+    bp.frequency.exponentialRampToValueAtTime(70, t + 1.3);
+    bp.Q.value = 0.8;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.42 * power, t);
+    ng.gain.exponentialRampToValueAtTime(0.0008, t + 1.5);
+    src.connect(bp); bp.connect(ng); ng.connect(master); ng.connect(wet);
+    src.start(t); src.stop(t + 1.6);
+
+    // sub thump
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(120, t);
+    o.frequency.exponentialRampToValueAtTime(28, t + 0.9);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0.5 * power, t);
+    og.gain.exponentialRampToValueAtTime(0.0008, t + 1.1);
+    o.connect(og); og.connect(master); og.connect(wet);
+    o.start(t); o.stop(t + 1.15);
+  }
+
+  /** Soft UI/whoosh cue used by morphs. */
+  function whoosh(dur = 1.1, up = true) {
+    if (!ready || muted) return;
+    const t = ctx.currentTime;
+    const len = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.sin((i / len) * Math.PI);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 1.6;
+    bp.frequency.setValueAtTime(up ? 260 : 2400, t);
+    bp.frequency.exponentialRampToValueAtTime(up ? 2400 : 260, t + dur);
+    const g = ctx.createGain();
+    g.gain.value = 0.14;
+    src.connect(bp); bp.connect(g); g.connect(master); g.connect(wet);
+    src.start(t); src.stop(t + dur);
+  }
+
+  function blip(freq = 660, gain = 0.06) {
+    if (!ready || muted) return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(freq, t);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(gain, t);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + 0.25);
+    o.connect(g); g.connect(master); g.connect(wet);
+    o.start(t); o.stop(t + 0.26);
+  }
+
+  function dispose() {
+    voices.forEach(v => { try { v.stop(); } catch (e) {} });
+    voices.length = 0;
+    try { chargeOsc && chargeOsc.stop(); } catch (e) {}
+    try { ctx && ctx.close(); } catch (e) {}
+    ctx = null; ready = false;
+  }
+
+  return {
+    resume, setMuted, charge, stopCharge, boom, whoosh, blip, dispose,
+    get muted() { return muted; },
+    get ready() { return ready; }
+  };
+})();
+
+/* ============================================================================
+   08 Â· CAMERA DIRECTOR
+   Slow drift + pointer parallax + per-formation framing. The particle object
+   is scaled when a formation is too wide for the viewport, so the camera never
+   has to fly absurdly far away on a phone.
+   ========================================================================== */
+const cameraRig = {
+  yaw: 0,
+  pitch: 0,
+  tilt: 0.42,
+  parallax: new THREE.Vector2(),
+  pos: new THREE.Vector3(),
+  shake: 0,
+  shakeDecay: 2.4,
+  distance: 100,
+  objectScale: 1,
+  targetDistance: 100,
+  targetObjectScale: 1,
+  targetTilt: 0.42
+};
+
+// half-width / half-height of each formation in world units, plus the
+// elevation the camera sits at so the shape reads clearly.
+const FRAMES = {
+  galaxy: { halfW: 56, halfH: 30, tilt: 0.44, pad: 1.18 },
+  text:   { halfW: 46, halfH: 11, tilt: 0.02, pad: 1.02 },
+  planet: { halfW: 58, halfH: 34, tilt: 0.18, pad: 1.10 },
+  helix:  { halfW: 30, halfH: 44, tilt: 0.03, pad: 1.06 }
+};
+
+const MAX_DISTANCE = 135;
+
+function frameFor(name) {
+  const f = FRAMES[name] || FRAMES.galaxy;
+  const frame = { ...f };
+  if (name === 'text') {
+    frame.halfW = clamp(textMetrics.width * 0.5, 10, 120);
+    frame.halfH = clamp(textMetrics.height * 0.5, 6, 60);
+    // portrait screens: stand the camera straight on and step back
+    frame.tilt = 0.02;
+  }
+  const t = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+  const dV = (frame.halfH * frame.pad) / t;
+  const dH = (frame.halfW * frame.pad) / (t * Math.max(camera.aspect, 0.35));
+  const need = Math.max(dV, dH);
+  const distance = Math.min(need, MAX_DISTANCE);
+  const objectScale = distance < need ? distance / need : 1;
+  return { distance, objectScale, tilt: frame.tilt };
+}
+
+function setFormationFrame(name, instant = false) {
+  const f = frameFor(name);
+  cameraRig.targetDistance = f.distance;
+  cameraRig.targetObjectScale = f.objectScale;
+  cameraRig.targetTilt = f.tilt;
+  if (instant) {
+    cameraRig.distance = f.distance;
+    cameraRig.objectScale = f.objectScale;
+    cameraRig.tilt = f.tilt;
+    if (particles) particles.scale.setScalar(f.objectScale);
+    applyPointerRadius();
+  }
+}
+
+function applyPointerRadius() {
+  // The well is defined in object space; keep its on-screen size stable.
+  particleUniforms.uPointerRadius.value = CONFIG.pointerRadius / Math.max(cameraRig.objectScale, 0.05);
+}
+
+function updateCamera(dt, t) {
+  const rig = cameraRig;
+
+  // easing towards the current formation's framing
+  rig.distance = damp(rig.distance, rig.targetDistance, 1.5, dt);
+  rig.objectScale = damp(rig.objectScale, rig.targetObjectScale, 1.5, dt);
+  rig.tilt = damp(rig.tilt, rig.targetTilt, 1.5, dt);
+  if (particles) particles.scale.setScalar(rig.objectScale);
+  applyPointerRadius();
+
+  const calm = reduced.on ? 0.25 : 1;
+
+  // slow cinematic drift
+  rig.yaw = Math.sin(t * 0.085) * 0.13 * calm;
+  rig.pitch = Math.sin(t * 0.062 + 1.2) * 0.035 * calm;
+
+  // pointer parallax
+  rig.parallax.x = damp(rig.parallax.x, pointer.nx, 2.4, dt);
+  rig.parallax.y = damp(rig.parallax.y, pointer.ny, 2.4, dt);
+
+  const dist = rig.distance;
+  const elev = rig.tilt + rig.pitch;
+  const horiz = Math.cos(elev) * dist;
+  const ex = Math.sin(rig.yaw) * horiz * 0.55 + rig.parallax.x * 5.5 * calm;
+  const ez = Math.cos(rig.yaw) * horiz;
+  const ey = Math.sin(elev) * dist + 2 + rig.parallax.y * -4.2 * calm;
+
+  // shake from the supernova
+  if (rig.shake > 0.0005) {
+    const s = rig.shake;
+    rig.pos.set(
+      ex + (Math.random() - 0.5) * s * 3,
+      ey + (Math.random() - 0.5) * s * 3,
+      ez + (Math.random() - 0.5) * s * 3
+    );
+    rig.shake *= Math.exp(-rig.shakeDecay * dt);
+  } else {
+    rig.pos.set(ex, ey, ez);
+  }
+
+  camera.position.copy(rig.pos);
+  camera.lookAt(0, 0, 0);
+  camera.rotation.z = Math.sin(t * 0.04) * 0.012 * calm + rig.parallax.x * 0.006;
+}
+
+/* ============================================================================
+   09 Â· FORMATION STATE MACHINE
+   ========================================================================== */
+const STATES = [
+  { key: 'galaxy', label: 'Galaxy' },
+  { key: 'text', label: 'Name' },
+  { key: 'planet', label: 'Planet' },
+  { key: 'helix', label: 'Helix' }
+];
+
+const state = { index: 0, name: 'galaxy', lastChange: 0 };
+const DEFAULT_NAME = 'Stardust';
+
+function syncNav() {
+  document.querySelectorAll('#states button').forEach(btn => {
+    btn.setAttribute('aria-current', String(Number(btn.dataset.state) === state.index));
+  });
+}
+
+function goTo(index, opts = {}) {
+  const next = ((index % STATES.length) + STATES.length) % STATES.length;
+  if (next === state.index && !opts.force) return false;
+  const name = STATES[next].key;
+  const textValue = (nameInput.value || DEFAULT_NAME).trim() || DEFAULT_NAME;
+  const dir = next > state.index ? 1 : -1;
+
+  const ok = morphTo(name, {
+    text: name === 'text' ? textValue : undefined,
+    duration: opts.duration,
+    spread: opts.spread
+  });
+  if (!ok) {
+    // text failed to rasterise â€” keep the previous formation
+    syncNav();
+    return false;
+  }
+  if (name === 'text') morphState.name2 = textValue;
+  state.index = next;
+  state.name = name;
+  state.lastChange = performance.now();
+  setFormationFrame(name);
+  syncNav();
+  Sound.whoosh(reduced.on ? 0.6 : 1.2, dir > 0);
+  return true;
+}
+
+function stepState(dir) {
+  const now = performance.now();
+  if (now - state.lastChange < 520) return;
+  goTo(state.index + dir);
+}
+
+/* ============================================================================
+   10 Â· INTERACTION
+   - the cursor / finger is a gravity well (projected into 3D in the shader)
+   - press & hold charges a supernova; release detonates it
+   - wheel, two-finger swipe, arrows and the nav buttons morph the formations
+   ========================================================================== */
+const pointer = {
+  nx: 0, ny: 0,           // normalised device coords
+  x: 0, y: 0,             // client px
+  inside: false,
+  seeded: false,
+  down: false,
+  id: null,
+  world: new THREE.Vector3(),
+  smoothWorld: new THREE.Vector3(9999, 9999, 9999),
+  hasWorld: false
+};
+
+const nova = {
+  charging: false,
+  charge: 0,
+  level: 0,
+  heldMs: 0,
+  center: new THREE.Vector3(),
+  hasCenter: false
+};
+
+/** Supernova timeline, advanced by the animation loop. */
+const blast = {
+  active: false, t: 0, p: 0, peak: 0, reach: 0,
+  outDur: 1, holdEnd: 0.22, decayDur: 3, flashPeak: 0, flashDur: 1, bloomPeak: 0.62
+};
+
+const _ndc = new THREE.Vector3();
+const _dir = new THREE.Vector3();
+const _fwd = new THREE.Vector3();
+
+/** Project the cursor onto the plane through the origin facing the camera. */
+function pointerToWorld(out) {
+  _ndc.set(pointer.nx, pointer.ny, 0.5).unproject(camera);
+  _dir.copy(_ndc).sub(camera.position).normalize();
+  camera.getWorldDirection(_fwd);
+  const denom = _fwd.dot(_dir);
+  const t = Math.abs(denom) > 1e-4 ? -_fwd.dot(camera.position) / denom : cameraRig.distance;
+  out.copy(camera.position).addScaledVector(_dir, Math.max(t, 1));
+  // world â†’ object space (the particle cloud is uniformly scaled)
+  out.divideScalar(Math.max(particles ? particles.scale.x : 1, 0.001));
+  return out;
+}
+
+function updatePointerCoords(clientX, clientY) {
+  pointer.x = clientX; pointer.y = clientY;
+  pointer.nx = (clientX / window.innerWidth) * 2 - 1;
+  pointer.ny = -(clientY / window.innerHeight) * 2 + 1;
+  pointer.inside = true;
+  // Cursor events can arrive while the scene is still booting.
+  if (!camera || !particles) return;
+  pointerToWorld(pointer.world);
+  pointer.hasWorld = true;
+  if (!pointer.seeded) { pointer.smoothWorld.copy(pointer.world); pointer.seeded = true; }
+}
+
+function onPointerMove(e) {
+  if (e.pointerType === 'touch') {
+    return; // handled by the touch handlers below
+  }
+  updatePointerCoords(e.clientX, e.clientY);
+}
+
+function onPointerEnter() { pointer.inside = true; }
+function onPointerLeave() {
+  pointer.inside = false;
+  pointer.down = false;
+  if (nova.charging) cancelCharge();
+}
+
+function beginCharge(e) {
+  if (stateBlocked()) return;
+  nova.charging = true;
+  nova.charge = 0;
+  nova.heldMs = 0;
+  nova.hasCenter = pointer.hasWorld;
+  if (pointer.hasWorld) nova.center.copy(pointer.world);
+  else nova.center.set(0, 0, 0);
+  document.body.classList.add('is-charging');
+  Sound.resume();
+}
+
+function cancelCharge() {
+  nova.charging = false;
+  nova.charge = 0;
+  document.body.classList.remove('is-charging');
+  Sound.stopCharge();
+}
+
+/**
+ * Detonate the charged core.
+ * The shockwave is a small state machine advanced by the loop (not a tween),
+ * so it stays in step with the particles it is displacing.
+ */
+function fireNova(power) {
+  const p = clamp(power, 0.15, 1);
+  // prefers-reduced-motion: a soft pulse instead of a violent blast
+  const calmK = reduced.on ? 0.4 : 1;
+  particleUniforms.uExplodeCenter.value.copy(nova.center);
+  particleUniforms.uExplodeRadius.value = 4;
+  particleUniforms.uExplode.value = 0;
+
+  blast.t = 0;
+  blast.p = p;
+  blast.peak = (0.55 + 0.6 * p) * calmK;      // how hard the shell pushes
+  blast.reach = (55 + 165 * p) * (reduced.on ? 0.7 : 1);
+  blast.outDur = 1.05 + p * 0.6;              // time to reach the rim
+  blast.holdEnd = 0.22;                       // shock front lingers, then decays
+  blast.decayDur = 2.6 + 1.6 * p;
+  blast.flashPeak = (0.55 + 0.75 * p) * calmK;
+  blast.flashDur = 1.1 + p * 0.6;
+  blast.bloomPeak = 0.62 + (1.35 * p) * calmK;
+  blast.active = true;
+
+  gradePass.uniforms.uFlash.value = blast.flashPeak;
+  bloomPass.strength = blast.bloomPeak;
+  cameraRig.shake = (0.55 + 0.75 * p) * (reduced.on ? 0.15 : 1);
+  Sound.boom(p * calmK);
+}
+
+/** Advance the shockwave, flash and bloom swell. Called once per frame. */
+function updateBlast(dt) {
+  if (!blast.active) return;
+  blast.t += dt;
+  const { t, p, peak, reach, outDur, holdEnd, decayDur } = blast;
+
+  // expanding shell front
+  const outT = clamp(t / outDur, 0, 1);
+  particleUniforms.uExplodeRadius.value = 4 + (reach - 4) * (1 - Math.pow(1 - outT, 2));
+
+  // amplitude: sharp rise, then a long spring-back
+  let amp;
+  if (t < holdEnd) {
+    const k = t / holdEnd;
+    amp = peak * (1 - Math.pow(1 - k, 3));
+  } else {
+    const k = clamp((t - holdEnd) / decayDur, 0, 1);
+    amp = peak * Math.pow(1 - k, 1.6);
+  }
+  particleUniforms.uExplode.value = amp;
+
+  // flash + bloom recover on their own clocks
+  gradePass.uniforms.uFlash.value = blast.flashPeak * Math.max(0, 1 - t / blast.flashDur) ** 2;
+  const bT = clamp(t / 1.7, 0, 1);
+  bloomPass.strength = 0.62 + (blast.bloomPeak - 0.62) * Math.pow(1 - bT, 2.2);
+
+  if (t > holdEnd + decayDur + 0.1) {
+    blast.active = false;
+    particleUniforms.uExplode.value = 0;
+    gradePass.uniforms.uFlash.value = 0;
+    bloomPass.strength = 0.62;
+  }
+}
+
+function releaseCharge() {
+  if (!nova.charging) return;
+  const held = nova.heldMs;
+  nova.charging = false;
+  nova.charge = 0;
+  document.body.classList.remove('is-charging');
+  Sound.stopCharge();
+  nova.heldMs = 0;
+  if (held < 220) {
+    // a quick tap: a gentle ripple through the well, not a detonation
+    pointerPulse();
+    return;
+  }
+  fireNova(0.2 + 0.8 * nova.level);
+}
+
+/** Small ring of force through the gravity well â€” the "click" feedback. */
+function pointerPulse() {
+  const u = particleUniforms;
+  gsap.killTweensOf(u.uPointerStrength);
+  u.uPointerStrength.value = 2.4;
+  gsap.to(u.uPointerStrength, { value: CONFIG.pointerPull, duration: 0.85, ease: 'power3.out' });
+  cameraRig.shake = Math.max(cameraRig.shake, 0.12);
+  Sound.blip(420, 0.045);
+}
+
+function stateBlocked() {
+  return !isLive || document.getElementById('fatal').hidden === false;
+}
+
+/* ---- mouse ---- */
+canvas.addEventListener('pointermove', onPointerMove, { passive: true });
+canvas.addEventListener('pointerenter', onPointerEnter, { passive: true });
+canvas.addEventListener('pointerleave', onPointerLeave, { passive: true });
+window.addEventListener('pointermove', e => { if (e.pointerType !== 'touch') onPointerMove(e); }, { passive: true });
+
+canvas.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'touch') return;
+  if (e.button !== 0) return;
+  updatePointerCoords(e.clientX, e.clientY);
+  pointer.down = true;
+  beginCharge(e);
+  canvas.setPointerCapture?.(e.pointerId);
+});
+window.addEventListener('pointerup', e => {
+  if (e.pointerType === 'touch') return;
+  if (!pointer.down) return;
+  pointer.down = false;
+  releaseCharge();
+});
+window.addEventListener('pointercancel', () => { pointer.down = false; cancelCharge(); });
+window.addEventListener('blur', () => { pointer.down = false; cancelCharge(); });
+
+/* ---- touch: one finger steers, two-finger vertical swipe morphs ---- */
+const touch = { count: 0, startY: 0, startX: 0, moved: false, holdTimer: 0, holding: false };
+
+canvas.addEventListener('touchstart', e => {
+  if (e.touches.length === 1) {
+    const t = e.touches[0];
+    touch.count = 1;
+    touch.startX = t.clientX;
+    touch.startY = t.clientY;
+    touch.moved = false;
+    updatePointerCoords(t.clientX, t.clientY);
+    // a short press starts charging; release fires
+    touch.holdTimer = setTimeout(() => {
+      // Only a still finger charges; a moving finger keeps steering the well.
+      if (!touch.moved && isLive) { touch.holding = true; beginCharge(e); }
+    }, 240);
+  } else if (e.touches.length === 2) {
+    touch.count = 2;
+    clearTimeout(touch.holdTimer);
+    if (touch.holding) { cancelCharge(); touch.holding = false; }
+    touch.startY = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
+  }
+}, { passive: true });
+
+canvas.addEventListener('touchmove', e => {
+  if (e.touches.length === 1 && touch.count === 1) {
+    const t = e.touches[0];
+    if (Math.hypot(t.clientX - touch.startX, t.clientY - touch.startY) > 12) touch.moved = true;
+    updatePointerCoords(t.clientX, t.clientY);
+  } else if (e.touches.length === 2) {
+    const y = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
+    const dy = y - touch.startY;
+    if (Math.abs(dy) > 55 && !touch.swiped) {
+      touch.swiped = true;
+      touch.startY = y;
+      goTo(state.index + (dy < 0 ? 1 : -1));
+    }
+  }
+}, { passive: true });
+
+canvas.addEventListener('touchend', e => {
+  clearTimeout(touch.holdTimer);
+  if (touch.holding || nova.charging) {
+    touch.holding = false;
+    releaseCharge();
+  }
+  if (e.touches.length === 0) {
+    touch.count = 0;
+    touch.swiped = false;
+    pointer.inside = false;
+  }
+}, { passive: true });
+
+canvas.addEventListener('touchcancel', () => {
+  clearTimeout(touch.holdTimer);
+  if (touch.holding) { touch.holding = false; cancelCharge(); }
+  touch.count = 0;
+  pointer.inside = false;
+}, { passive: true });
+
+/* ---- wheel / trackpad ---- */
+let wheelAcc = 0, wheelLock = 0;
+window.addEventListener('wheel', e => {
+  if (!isLive) return;
+  const target = e.target;
+  if (target && target.closest && target.closest('input, button, a')) return;
+  e.preventDefault();
+  const now = performance.now();
+  wheelAcc += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+  if (now - wheelLock < 620) return;
+  if (Math.abs(wheelAcc) > 34) {
+    const dir = wheelAcc > 0 ? 1 : -1;
+    wheelAcc = 0;
+    wheelLock = now;
+    goTo(state.index + dir);
+  }
+}, { passive: false });
+
+/* ---- keyboard ---- */
+window.addEventListener('keydown', e => {
+  if (!isLive) return;
+  const tag = (e.target && e.target.tagName) || '';
+  const typing = tag === 'INPUT' || tag === 'TEXTAREA';
+
+  if (e.key === 'Escape') { nameInput.blur(); return; }
+  if (typing) return;
+
+  switch (e.key) {
+    case 'ArrowDown': case 'ArrowRight': case 'PageDown': case ' ':
+      e.preventDefault(); stepState(1); break;
+    case 'ArrowUp': case 'ArrowLeft': case 'PageUp':
+      e.preventDefault(); stepState(-1); break;
+    case '1': case '2': case '3': case '4':
+      goTo(Number(e.key) - 1); break;
+    case 'm': case 'M':
+      toggleMute(); break;
+    case 'h': case 'H': case '?':
+      hintEl.classList.toggle('is-visible'); break;
+    default: break;
+  }
+});
+
+/* ============================================================================
+   11 Â· UI WIRING & LOADING SEQUENCE
+   ========================================================================== */
+const nameInput = document.getElementById('nameInput');
+const loaderEl = document.getElementById('loader');
+const loaderStatus = document.getElementById('loaderStatus');
+const enterBtn = document.getElementById('enterBtn');
+const progressFill = document.getElementById('progressFill');
+const progressBar = document.getElementById('progressbar');
+const muteBtn = document.getElementById('muteBtn');
+const helpBtn = document.getElementById('helpBtn');
+const hintEl = document.getElementById('hint');
+const debugEl = document.getElementById('debug');
+
+let isLive = false;
+let hintTimer = 0;
+let introOpacity = 1;   // particles fade up to this once the visitor enters
+
+function buildHintCopy() {
+  if (pointerCoarse) {
+    hintEl.innerHTML =
+      '<span class="hint-item"><b>Drag</b> bend starlight</span>' +
+      '<span class="hint-sep">Â·</span>' +
+      '<span class="hint-item"><b>Hold</b> supernova</span>' +
+      '<span class="hint-sep">Â·</span>' +
+      '<span class="hint-item"><b>2-finger swipe</b> morph</span>';
+  } else {
+    hintEl.innerHTML =
+      '<span class="hint-item"><b>Move</b> bend starlight</span>' +
+      '<span class="hint-sep">Â·</span>' +
+      '<span class="hint-item"><b>Hold</b> supernova</span>' +
+      '<span class="hint-sep">Â·</span>' +
+      '<span class="hint-item"><b>Scroll</b> morph</span>';
+  }
+}
+
+function showHint(thenHide = true) {
+  hintEl.classList.add('is-visible');
+  helpBtn.setAttribute('aria-expanded', 'true');
+  clearTimeout(hintTimer);
+  if (thenHide) hintTimer = setTimeout(() => {
+    hintEl.classList.remove('is-visible');
+    helpBtn.setAttribute('aria-expanded', 'false');
+  }, 9000);
+}
+
+function setProgress(p, label) {
+  const pct = clamp(p, 0, 1) * 100;
+  progressFill.style.width = pct.toFixed(1) + '%';
+  progressBar.setAttribute('aria-valuenow', String(Math.round(pct)));
+  if (label) loaderStatus.textContent = label;
+}
+
+function toggleMute(force) {
+  const next = typeof force === 'boolean' ? force : !Sound.muted;
+  Sound.setMuted(next);
+  muteBtn.setAttribute('aria-pressed', String(next));
+  muteBtn.setAttribute('aria-label', next ? 'Unmute sound' : 'Mute sound');
+  muteBtn.title = next ? 'Sound off' : 'Sound on';
+  document.getElementById('iconSound').hidden = next;
+  document.getElementById('iconMuted').hidden = !next;
+  try { localStorage.setItem('stardust.muted', next ? '1' : '0'); } catch (e) {}
+  if (!next) Sound.blip(720, 0.05);
+}
+
+muteBtn.addEventListener('click', () => {
+  toggleMute();
+});
+
+helpBtn.addEventListener('click', () => {
+  const visible = hintEl.classList.contains('is-visible');
+  clearTimeout(hintTimer);
+  if (visible) hintEl.classList.remove('is-visible');
+  else showHint(false);
+  helpBtn.setAttribute('aria-expanded', String(!visible));
+});
+
+document.querySelectorAll('#states button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    Sound.resume();
+    goTo(Number(btn.dataset.state));
+  });
+});
+
+/* ---- live text re-targeting ---- */
+let textTimer = 0;
+nameInput.addEventListener('focus', () => {
+  Sound.resume();
+  if (state.name !== 'text') goTo(1, { duration: 1.6 });
+});
+nameInput.addEventListener('input', () => {
+  clearTimeout(textTimer);
+  textTimer = setTimeout(() => {
+    if (!nameInput.value.trim()) return;
+    if (state.name !== 'text') goTo(1, { duration: 1.8 });
+    else retargetText(nameInput.value);
+  }, CONFIG.textDebounce);
+});
+nameInput.addEventListener('keydown', e => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    nameInput.blur();
+    if (nameInput.value.trim()) {
+      if (state.name !== 'text') goTo(1);
+      else retargetText(nameInput.value);
+    }
+  }
+});
+
+function retargetText(value) {
+  const label = (value || DEFAULT_NAME).trim() || DEFAULT_NAME;
+  if (label === morphState.name2 && !morphState.busy) return;
+  const ok = morphTo('text', { text: label, duration: reduced.on ? 1.0 : 1.9, spread: 0.55 });
+  if (ok) {
+    morphState.name2 = label;
+    state.index = 1; state.name = 'text';
+    setFormationFrame('text');
+    syncNav();
+    Sound.blip(560 + Math.random() * 160, 0.035);
+  }
+}
+
+/* ---- resize ---- */
+let resizeRaf = 0;
+function onResize() {
+  if (!renderer || !composer) return;
+  const w = window.innerWidth, h = window.innerHeight;
+  const dpr = Math.min(window.devicePixelRatio || 1, CONFIG.dprCap);
+  if (renderer.getPixelRatio() !== dpr) renderer.setPixelRatio(dpr);
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  composer.setPixelRatio(renderer.getPixelRatio());
+  composer.setSize(w, h);
+  bloomPass.setSize(w, h);
+  resizePost();
+  updatePointScale();
+
+  // text scale depends on aspect: re-target when idle so it never overflows
+  if (state.name === 'text' && !morphState.busy && morphState.name2) {
+    if (buildTextTargets(morphState.name2, targetPos, targetCol, CONFIG.count)) {
+      particleGeometry.attributes.aTo.array.set(targetPos);
+      particleGeometry.attributes.aColorTo.array.set(targetCol);
+      particleGeometry.attributes.aTo.needsUpdate = true;
+      particleGeometry.attributes.aColorTo.needsUpdate = true;
+    }
+  }
+  setFormationFrame(state.name);
+}
+window.addEventListener('resize', () => {
+  cancelAnimationFrame(resizeRaf);
+  resizeRaf = requestAnimationFrame(onResize);
+});
+window.addEventListener('orientationchange', () => setTimeout(onResize, 250));
+
+/* ---- visibility: pause the loop when hidden ---- */
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    Sound.stopCharge();
+    if (nova.charging) cancelCharge();
+  } else {
+    lastTime = performance.now();
+  }
+});
+
+/* ============================================================================
+   12 Â· ANIMATION LOOP, QUALITY GOVERNOR, BOOTSTRAP
+   ========================================================================== */
+let lastTime = performance.now();
+let rafId = 0;
+let frameCount = 0;
+let fpsAcc = 0;
+let fps = 60;
+let disposed = false;
+
+const pointerCoarse = matchMedia('(pointer: coarse)').matches;
+
+function updatePointerWell(dt) {
+  const u = particleUniforms;
+
+  // ease the 3D cursor so the well glides instead of snapping
+  if (pointer.hasWorld && pointer.inside) {
+    if (!pointer.seeded) { pointer.smoothWorld.copy(pointer.world); pointer.seeded = true; }
+    const k = 1 - Math.exp(-16 * dt);
+    pointer.smoothWorld.x += (pointer.world.x - pointer.smoothWorld.x) * k;
+    pointer.smoothWorld.y += (pointer.world.y - pointer.smoothWorld.y) * k;
+    pointer.smoothWorld.z += (pointer.world.z - pointer.smoothWorld.z) * k;
+    u.uMouse3.value.copy(pointer.smoothWorld);
+  }
+
+  // The well stays on while charging too: the core drinks the surrounding
+  // stars in, rather than the field switching off the moment you hold.
+  const wantStrength = pointer.inside ? CONFIG.pointerPull : 0;
+  u.uPointerStrength.value = damp(u.uPointerStrength.value, wantStrength, 6, dt);
+
+  camera.getWorldDirection(_fwd);
+  u.uCamForward.value.copy(_fwd);
+
+  // charge state
+  if (nova.charging) {
+    nova.charge = Math.min(nova.charge + dt * (reduced.on ? 0.7 : 1.55), 1);
+    nova.heldMs += dt * 1000;
+    nova.level = nova.charge;
+    if (pointer.hasWorld && pointer.inside) {
+      nova.center.lerp(pointer.smoothWorld, 1 - Math.exp(-10 * dt));
+    }
+  } else {
+    nova.level = damp(nova.level, 0, 8, dt);
+    nova.heldMs = 0;
+  }
+  u.uCharge.value = nova.level;
+  u.uExplodeCenter.value.copy(nova.center);
+  Sound.charge(nova.charging ? nova.level : 0);
+}
+
+function updateBackground(dt) {
+  if (!bgUniforms) return;
+  bgUniforms.uTime.value += dt;
+  bgUniforms.uParallax.value.set(pointer.nx, pointer.ny);
+}
+
+function updateDebug() {
+  if (!DEBUG) return;
+  if (debugEl.hidden) debugEl.hidden = false;
+  if (frameCount % 10 === 0 || !debugEl.textContent) {
+    const info = renderer.info.render;
+    debugEl.textContent =
+      `fps      ${fps.toFixed(0)}\n` +
+      `draws    ${info.calls}\n` +
+      `points   ${CONFIG.count.toLocaleString('en-US')}\n` +
+      `dpr      ${renderer.getPixelRatio().toFixed(2)}\n` +
+      `state    ${state.name}\n` +
+      `morph    ${particleUniforms.uMorph.value.toFixed(2)}\n` +
+      `charge   ${nova.level.toFixed(2)}\n` +
+      `pstrength ${particleUniforms.uPointerStrength.value.toFixed(2)}\n` +
+      `pscale   ${particleUniforms.uPointScale.value.toFixed(0)}`;
+  }
+  window.__STARDUST_FPS__ = fps;
+}
+
+/** Lower resolution a notch if the GPU is clearly struggling. */
+function governQuality(dt) {
+  frameCount++;
+  fpsAcc += dt;
+  const now = performance.now();
+  if (fpsAcc >= 1) {
+    fps = frameCount / fpsAcc;
+    frameCount = 0;
+    fpsAcc = 0;
+    if (!isLive || disposed) return;
+    if (now - quality.lastAdjust > 2500) {
+      if (fps < 44 && quality.scale > 0.66) {
+        quality.scale = Math.max(0.66, quality.scale - 0.17);
+        quality.lastAdjust = now;
+        applyRenderScale();
+      } else if (fps > 58 && quality.scale < 1) {
+        quality.scale = Math.min(1, quality.scale + 0.17);
+        quality.lastAdjust = now;
+        applyRenderScale();
+      }
+    }
+  }
+}
+
+/** Resolution scaling is the cheapest lever on a weak GPU. */
+function applyRenderScale() {
+  const dpr = Math.min(window.devicePixelRatio || 1, CONFIG.dprCap) * quality.scale;
+  renderer.setPixelRatio(Math.max(dpr, 0.65));
+  composer.setPixelRatio(renderer.getPixelRatio());
+  resizePost();
+  updatePointScale();
+}
+
+function tick() {
+  rafId = requestAnimationFrame(tick);
+  const now = performance.now();
+  // Clamp on both ends: a tab switch, a clock correction or a debugger pause
+  // must never teleport a morph, run the camera backwards or un-charge the core.
+  const raw = (now - lastTime) / 1000;
+  lastTime = now;
+  if (document.hidden) return;
+  const dt = raw > 0 ? Math.min(raw, 0.05) : 0;
+  clock.delta = dt;
+  clock.elapsed += dt;
+
+  particleUniforms.uTime.value = clock.elapsed;
+  particleUniforms.uOpacity.value = damp(particleUniforms.uOpacity.value, introOpacity, 2.2, dt);
+
+  updateMorph(dt);
+  updateBlast(dt);
+
+  updatePointerWell(dt);
+  updateCamera(dt, clock.elapsed);
+  updateBackground(dt);
+
+  gradePass.uniforms.uTime.value = clock.elapsed;
+
+  composer.render(dt);
+
+  governQuality(dt);
+  updateDebug();
+}
+
+/* ------------------------------------------------------------ bootstrap ---- */
+async function boot() {
+  if (!window.WebGLRenderingContext) throw new Error('WebGL is not available in this browser.');
+
+  setProgress(0.06, 'Igniting the coreâ€¦');
+  await nextFrame();
+  initRenderer();
+
+  setProgress(0.18, 'Weaving the nebulaâ€¦');
+  await nextFrame();
+  createNebulaBackground();
+
+  setProgress(0.34, 'Condensing the starsâ€¦');
+  await nextFrame();
+  // build the galaxy once; those buffers are both the attributes and the target
+  createParticles();
+  setProgress(0.5, 'Drawing the spiral armsâ€¦');
+  await nextFrame();
+
+  setProgress(0.62, 'Focusing the lensâ€¦');
+  await nextFrame();
+  initComposer();
+  updatePointScale();
+  resizePost();
+  onResize();
+  setFormationFrame('galaxy', true);
+
+  setProgress(0.76, 'Loading letterformsâ€¦');
+  // Bold numerals + the full latin set keeps the name field crisp; if the font
+  // is slow we simply use the CSS fallback stack.
+  try {
+    if (document.fonts && document.fonts.load) {
+      const loads = [
+        document.fonts.load('700 120px "Space Grotesk"', 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'),
+        document.fonts.load('400 16px "Space Grotesk"', 'Type your name')
+      ];
+      await Promise.race([Promise.all(loads), new Promise(r => setTimeout(r, 2600))]);
+    }
+  } catch (e) { /* fall back silently */ }
+
+  // Prime the text builder once so the first morph into a name is instant.
+  buildTextTargets(DEFAULT_NAME, targetPos, targetCol, CONFIG.count);
+  // Placeholder only â€” never pre-fill a name the visitor didn't type.
+  morphState.name2 = DEFAULT_NAME;
+  nameInput.value = '';
+
+  setProgress(0.92, 'Warming up shadersâ€¦');
+  await nextFrame();
+  // compile materials + first composite before revealing anything
+  try { renderer.compile(scene, camera); } catch (e) {}
+  composer.render(0.016);
+  await nextFrame();
+
+  setProgress(1, 'Ready');
+  window.__STARDUST_READY__ = true;
+  clearTimeout(window.__STARDUST_WATCHDOG__);
+  enterBtn.disabled = false;
+  enterBtn.classList.add('is-ready');
+  enterBtn.focus({ preventScroll: true });
+  lastTime = performance.now();
+  rafId = requestAnimationFrame(tick);
+
+  if (AUTOSTART) setTimeout(() => enter(), 60);
+}
+
+function enter() {
+  if (isLive) return;
+  isLive = true;
+
+  // restore the saved sound preference, then start audio inside the gesture
+  let savedMute = false;
+  try { savedMute = localStorage.getItem('stardust.muted') === '1'; } catch (e) {}
+  toggleMute(savedMute ? true : false);
+  Sound.resume();
+
+  document.body.classList.add('is-live');
+  loaderEl.classList.add('is-gone');
+  setTimeout(() => { loaderEl.style.display = 'none'; }, 1400);
+
+  // intro: particles fade in already in place; add a soft bloom swell
+  particleUniforms.uOpacity.value = 0;
+  introOpacity = 1;
+  bloomPass.strength = 1.55;
+  gsap.to(bloomPass, { strength: 0.62, duration: 2.8, ease: 'power2.out' });
+
+  // a gentle introductory drift from slightly wider
+  cameraRig.distance = cameraRig.targetDistance * 1.35;
+  showHint(true);
+  setTimeout(() => nameInput.blur(), 3200);
+}
+
+enterBtn.addEventListener('click', enter);
+loaderEl.addEventListener('keydown', e => {
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (!enterBtn.disabled) enter(); }
+});
+
+/* ------------------------------------------------------------- teardown ---- */
+function disposeAll() {
+  if (disposed) return;
+  disposed = true;
+  cancelAnimationFrame(rafId);
+  window.removeEventListener('resize', onResize);
+
+  scene.traverse(obj => {
+    if (obj.geometry) obj.geometry.dispose();
+    if (obj.material) {
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      mats.forEach(m => {
+        if (m.map) m.map.dispose();
+        if (m.uniforms) {
+          Object.values(m.uniforms).forEach(u => {
+            if (u.value && u.value.isTexture) u.value.dispose();
+          });
+        }
+        m.dispose();
+      });
+    }
+  });
+  if (bgTexture) bgTexture.dispose();
+  if (composer) composer.dispose();
+  if (renderer) {
+    renderer.dispose();
+    renderer.forceContextLoss?.();
+  }
+  Sound.dispose();
+}
+window.addEventListener('pagehide', disposeAll, { once: true });
+
+/* --------------------------------------------------------------- start ---- */
+buildHintCopy();
+
+// Debug handles: with `?debug`, window.STARDUST exposes the live rig for
+// tuning and diagnostics (the experience itself never reads it).
+if (DEBUG) {
+  window.STARDUST = {
+    THREE, CONFIG, cameraRig, particleUniforms, quality, state,
+    morphState, nova, blast, pointer, Sound, goTo, morphTo, statsOf,
+    get renderer() { return renderer; },
+    get scene() { return scene; },
+    get camera() { return camera; },
+    get particles() { return particles; },
+    get composer() { return composer; },
+    get background() { return background; },
+    get bloomPass() { return bloomPass; },
+    get gradePass() { return gradePass; }
+  };
+}
+
+boot().catch(err => {
+  console.error('[stardust]', err);
+  window.__STARDUST_FAIL__(
+    navigator.onLine === false
+      ? 'You appear to be offline â€” the 3D libraries load from a CDN.'
+      : (err && err.message ? err.message : 'Something went wrong while starting the scene.')
+  );
+});
+
+</script>
+</body>
+</html>
